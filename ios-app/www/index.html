@@ -24,7 +24,7 @@
       <div class="home-top">
         <button id="homeCoinsBtn" class="pill pill-coin" aria-label="Open Shop">
           <span class="ico" data-icon="coin"></span>
-          <span id="homeCoinsVal">250</span>
+          <span id="homeCoinsVal">25</span>
           <span class="plus-badge">+</span>
         </button>
         <div class="home-top-actions">
@@ -82,7 +82,7 @@
             <span class="ico btn-ico" data-icon="calendar"></span>
             <div class="btn-daily-text">
               <span id="playDailyLabel">DAILY CHALLENGE</span>
-              <small id="homeDailySub">Earn 3 Stars &amp; +150 Coins</small>
+              <small id="homeDailySub">Earn 3 Stars &amp; +6 Coins</small>
             </div>
           </button>
         </div>
@@ -112,7 +112,7 @@
         <div class="hud-right">
           <button id="hudCoinsBtn" class="pill pill-coin pill-sm" aria-label="Open Shop">
             <span class="ico" data-icon="coin"></span>
-            <span id="hudCoinsVal">250</span>
+            <span id="hudCoinsVal">25</span>
           </button>
           <button id="hudHelpBtn" class="icon-btn icon-btn-sm icon-btn-help" aria-label="How to Play">
             <span class="help-glyph">?</span>
@@ -157,10 +157,10 @@
       </div>
     </header>
 
-    <!-- FIRST-RUN COACH CUE (anchored in the gap above the board) -->
-    <div id="coachCue" class="coach-cue hidden" role="status" aria-live="polite">
+    <!-- ONE-TIME FIRST-MOVE CUE: absolute floating overlay (0px layout flow), first-ever game only -->
+    <div id="coachCue" class="coach-cue first-cue hidden" role="status" aria-live="polite">
       <span class="coach-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v13M6.5 11.5 12 17l5.5-5.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-      <span id="coachCueText">Drag a tray piece onto the board</span>
+      <span id="coachCueText">Drag a block onto the grid</span>
     </div>
 
     <!-- BOOSTER DOCK (anchored cleanly at bottom safe-area) -->
@@ -202,7 +202,7 @@
           <span class="shop-bal-lbl">YOUR BALANCE</span>
           <div class="pill pill-coin pill-sm">
             <span class="ico" data-icon="coin"></span>
-            <span id="shopCoinsVal">250</span>
+            <span id="shopCoinsVal">25</span>
           </div>
         </div>
 
@@ -331,11 +331,11 @@
         <div id="goReviveGroup" class="go-revive-group">
           <button id="reviveAdBtn" class="btn-3d btn-revive-ad">
             <span class="ico btn-ico" data-icon="video"></span>
-            <span>FREE BLAST REVIVE (AD)</span>
+            <span>WATCH AD &bull; FREE REVIVE</span>
           </button>
           <button id="reviveCoinBtn" class="btn-3d btn-revive-coin">
             <span class="ico btn-ico" data-icon="coin"></span>
-            <span>REVIVE FOR 150 COINS</span>
+            <span id="reviveCoinLabel">REVIVE FOR 100 COINS</span>
           </button>
         </div>
 
@@ -346,6 +346,21 @@
           </button>
           <button id="goHomeBtn" class="btn-ghost">HOME</button>
         </div>
+      </div>
+    </div>
+
+    <!-- BOOSTER REWARDED-AD OFFER (short on coins) -->
+    <div id="boosterAdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Free Booster">
+      <div class="modal-card booster-ad-card">
+        <div class="booster-ad-ico"><span class="ico" id="boosterAdIco" data-icon="bomb"></span></div>
+        <h2 id="boosterAdTitle" class="booster-ad-title">PRISM BOMB</h2>
+        <p id="boosterAdText" class="booster-ad-text">Not enough coins. Watch a short ad to use it free!</p>
+        <button id="boosterAdWatchBtn" class="btn-3d btn-revive-ad">
+          <span class="ico btn-ico" data-icon="video"></span>
+          <span id="boosterAdWatchLabel">WATCH AD &bull; USE FREE</span>
+        </button>
+        <button id="boosterAdShopBtn" class="btn-3d btn-secondary">GET COINS IN SHOP</button>
+        <button id="boosterAdCloseBtn" class="btn-ghost">NOT NOW</button>
       </div>
     </div>
 

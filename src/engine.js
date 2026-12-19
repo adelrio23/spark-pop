@@ -42,11 +42,21 @@ export const SHAPES = [
   { id: 'bigL',   tier: 3, cells: [[0,0],[1,0],[2,0],[2,1],[2,2]] },
 ];
 
+// Build 3 tightened F2P economy (Alex, Dec 19): boosters 50-80 coins, revive 100 coins.
 export const BOOSTER_COSTS = {
-  bomb: 100,
-  shuffle: 60,
-  zap: 120,
-  revive: 150,
+  bomb: 80,
+  shuffle: 50,
+  zap: 60,
+  revive: 100,
+};
+
+// Tight coin faucet: fractional coin progress per clear event. The game banks the
+// fraction across moves and pays out whole coins, so an average run earns ~10-25 coins.
+export const COIN_RATES = {
+  perLine: 0.1,
+  sparkChain: 0.1,
+  fever: 0.1,
+  allClear: 1,
 };
 
 export function hashString(str) {
@@ -294,13 +304,13 @@ export function resolveMove(state, piece, row, col) {
     clearPts = Math.round(clears.totalLines * 120 * lineMult);
     if (clears.chainCells.length > 0) {
       chainPts = 200 + clears.chainCells.length * 150;
-      coinsEarned += 15;
+      coinsEarned += COIN_RATES.sparkChain;
     }
     if (clears.allClear) {
       allClearPts = 1200;
-      coinsEarned += 30;
+      coinsEarned += COIN_RATES.allClear;
     }
-    coinsEarned += clears.totalLines * 5;
+    coinsEarned += clears.totalLines * COIN_RATES.perLine;
 
     if (!wasInFever) {
       feverGauge = Math.min(100, feverGauge + clears.totalLines * 28 + (clears.chainCells.length > 0 ? 18 : 0) + (streak >= 3 ? 10 : 0));
@@ -309,7 +319,7 @@ export function resolveMove(state, piece, row, col) {
         freeBombGranted = true;
         feverMovesLeft = 6;
         feverGauge = 100;
-        coinsEarned += 25;
+        coinsEarned += COIN_RATES.fever;
       }
     } else {
       feverMovesLeft = Math.max(0, feverMovesLeft - 1);
@@ -418,7 +428,7 @@ export function applyPrismBomb(board, centerR, centerC) {
   }
 
   const points = 250 + snapshots.length * 80 + chainSet.size * 100;
-  const coinsEarned = 10 + (chainSet.size > 0 ? 10 : 0);
+  const coinsEarned = 0; // boosters are coin sinks, not faucets
   return { board: nextBoard, snapshots, chainCount: chainSet.size, points, coinsEarned };
 }
 
@@ -437,7 +447,7 @@ export function applyColorZap(board, targetColor) {
     }
   }
   const points = snapshots.length * 90;
-  const coinsEarned = snapshots.length >= 4 ? 10 : 0;
+  const coinsEarned = 0; // boosters are coin sinks, not faucets
   return { board: nextBoard, snapshots, points, coinsEarned };
 }
 

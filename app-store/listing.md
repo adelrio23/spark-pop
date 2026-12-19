@@ -21,8 +21,8 @@
 `Drop glossy jewel blocks, ignite 4+ same-color Spark Chains, charge 2X Fever Mode, and detonate 3x3 Prism Bombs! Play Classic Endless & Daily Challenges offline.`
 
 ### Keywords (100 chars max, comma-separated, no spaces after commas)
-`block,blast,puzzle,color,jewel,grid,8x8,combo,brain,offline,casual,tetris,gem,daily,chain,fever,pop`
-*(99 chars)*
+`puzzle,color,jewel,grid,8x8,combo,brain,offline,casual,gem,daily,chain,fever,pop,tile,spark,clear`
+*(97 chars)*
 
 ### Description
 **Spark Pop** is a vibrant, hyper-satisfying 8×8 jewel block puzzle built for explosive chain combos, strategic clears, and instant offline play.

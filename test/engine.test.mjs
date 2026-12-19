@@ -68,7 +68,8 @@ test('Streak multiplier and Fever Mode ignition + free Prism Bomb grant', () => 
   assert.equal(res.freeBombGranted, true);
   assert.equal(res.feverMovesLeft, 6);
   assert.equal(res.feverMult, 2);
-  assert.ok(res.coinsEarned >= 30);
+  // Build 3 tight economy: Fever pays a small fractional coin bonus, never a big dump
+  assert.ok(res.coinsEarned > 0 && res.coinsEarned <= 2, `Fever coin bonus must be tiny, got ${res.coinsEarned}`);
 });
 
 test('Prism Bomb 3x3 detonation + Spark Chain + Color Zap + Revive Blast', () => {
@@ -143,11 +144,13 @@ test('100-game headless pacing simulation', () => {
   let totalChains = 0;
   let totalFevers = 0;
   let totalCoins = 0;
+  let totalCoinsWithBonus = 0;
 
   for (let g = 0; g < 100; g++) {
     let state = { board: createEmptyBoard(), streak: 0, feverGauge: 0, feverMovesLeft: 0 };
     let score = 0;
     let moves = 0;
+    let gameCoins = 0;
     let tray = dealFairTray(state.board, rng, 0).tray;
 
     while (moves < 180 && hasAnyMove(state.board, tray)) {
@@ -176,6 +179,7 @@ test('100-game headless pacing simulation', () => {
       if (best.res.clears.chainCells.length > 0) totalChains++;
       if (best.res.feverTriggered) totalFevers++;
       totalCoins += best.res.coinsEarned;
+      gameCoins += best.res.coinsEarned;
       tray[best.i] = null;
       moves++;
 
@@ -185,13 +189,18 @@ test('100-game headless pacing simulation', () => {
     }
     totalScore += score;
     totalMoves += moves;
+    const completionBonus = Math.min(6, Math.max(2, 2 + Math.floor(score / 25000)));
+    totalCoinsWithBonus += Math.floor(gameCoins + 1e-9) + completionBonus;
   }
 
   const avgScore = Math.round(totalScore / 100);
   const avgMoves = (totalMoves / 100).toFixed(1);
-  console.log(`  100-game sim: avgScore=${avgScore}, avgMoves=${avgMoves}, lines=${totalLines}, sparkChains=${totalChains}, fevers=${totalFevers}, coins=${totalCoins}`);
+  // Per-game earned coins = banked whole coins from play + end-of-run completion bonus (mirrors game.js)
+  const avgCoins = +(totalCoinsWithBonus / 100).toFixed(1);
+  console.log(`  100-game sim: avgScore=${avgScore}, avgMoves=${avgMoves}, lines=${totalLines}, sparkChains=${totalChains}, fevers=${totalFevers}, avgCoinsPerGame=${avgCoins} (play=${(totalCoins / 100).toFixed(1)})`);
   assert.ok(avgScore >= 800, `Average score too low: ${avgScore}`);
   assert.ok(totalFevers >= 20, `Fever mode should trigger regularly across 100 games: ${totalFevers}`);
+  assert.ok(avgCoins >= 8 && avgCoins <= 25, `Average coins earned per game must be ~10-25, got ${avgCoins}`);
   assert.ok(totalChains >= 5, `Spark Chains should trigger across 100 games: ${totalChains}`);
 });
 

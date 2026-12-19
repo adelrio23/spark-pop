@@ -54,8 +54,9 @@ const STORAGE_KEY = 'sparkpop_save_v1';
 
 const defaultSave = () => ({
   bestScore: 0,
-  coins: 250,
+  coins: 25,
   boosters: { bomb: 1, shuffle: 1, zap: 1 },
+  economyV3: true,
   sound: true,
   haptics: true,
   removeAds: false,
@@ -86,6 +87,13 @@ function loadSave() {
 }
 
 let save = loadSave();
+// One-time economy rebalance for saves created before Build 3 (old 250-coin starter grant).
+if (!save.economyV3) {
+  const c = Number(save.coins) || 0;
+  save.coins = c <= 250 ? Math.min(c, 25) : Math.max(25, Math.round((c - 250) / 10));
+  save.economyV3 = true;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(save)); } catch {}
+}
 function persistSave() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(save)); } catch {}
 }
@@ -159,14 +167,20 @@ let shakeTime = 0;
 let shakeAmp = 0;
 let toastTimer = null;
 
-// Onboarding / coach state
-let coachActive = false;      // first-run guided cue + tray pulse
-let coachSlot = -1;
-let lastActionAt = 0;         // idle nudge timer
-let invalidDropStreak = 0;
-let nudgeSlot = -1;           // slot highlighted by idle / mistake nudge
-let earlyMoves = 0;           // placements made in the current run (early tips)
-let sparkTipShown = false;
+// First-move cue: ONE floating overlay on move 1 of the player's first-ever game only.
+const FIRST_CUE_KEY = 'sparkPop_seenFirstMoveCue';
+let firstCueActive = false;
+let earlyMoves = 0;           // placements made in the current run
+let runCoinProgress = 0;      // fractional coin bank (tight economy)
+
+function hasSeenFirstCue() {
+  try { if (localStorage.getItem(FIRST_CUE_KEY) === '1') return true; } catch {}
+  return !!save.tutorialSeen; // players who already played Build 2 are not first-ever players
+}
+function markFirstCueSeen() {
+  try { localStorage.setItem(FIRST_CUE_KEY, '1'); } catch {}
+  if (!save.tutorialSeen) { save.tutorialSeen = true; persistSave(); }
+}
 let gameOverTimer = null;
 let noMovesBanner = 0;        // seconds left of the "NO MOVES LEFT" beat before the sheet
 
@@ -316,21 +330,19 @@ function updateLayout() {
   const maxTrayH = W >= 768 ? 185 : 146;
   const trayReserve = Math.min(maxTrayH, Math.max(112, H * 0.145));
 
-  // Reserve a lane for the coach / nudge cue between the HUD and the board frame
-  const cueVisible = coachCue && !coachCue.classList.contains('hidden');
-  const cueLane = cueVisible ? (coachCue.offsetHeight || 42) + 14 : 0;
-  const availH = H - topReserve - cueLane - trayReserve - bottomDockH - 26;
+  // Board geometry never depends on any cue/banner: overlays are position:absolute and take 0px of flow.
+  const availH = H - topReserve - trayReserve - bottomDockH - 26;
   const availW = W - (W >= 768 ? 120 : 22);
   boardPx = Math.floor(Math.min(availW, availH, W >= 768 ? 640 : 440));
   cellPx = boardPx / BOARD_SIZE;
   boardX = Math.floor((W - boardPx) / 2);
   const blockH = boardPx + 18 + trayReserve;
   const freeV = Math.max(0, (H - topReserve - bottomDockH) - blockH);
-  boardY = Math.floor(topReserve + cueLane + Math.max(0, freeV - cueLane) * 0.42);
+  boardY = Math.floor(topReserve + freeV * 0.42);
 
   trayY = boardY + boardPx + 18;
   trayH = Math.floor(trayReserve);
-  if (coachCue) positionCoach();
+  if (coachCue) positionFirstCue();
 }
 
 // ============================================================
@@ -347,7 +359,7 @@ function updateUI() {
   const todayStars = save.dailyStarsByDate[today] || 0;
   $('homeDailySub').textContent = todayStars > 0
     ? `Today: ${todayStars}/3 Stars Earned`
-    : 'Earn 3 Stars & +150 Coins';
+    : 'Earn 3 Stars & +6 Coins';
 
   $('hudBestVal').textContent = (mode === 'daily'
     ? Math.max(score, save.dailyBestByDate[today] || 0)
@@ -407,7 +419,7 @@ function updateUI() {
     const bEl = $(item.badge);
     bEl.textContent = String(cnt);
     bEl.classList.toggle('empty', cnt <= 0);
-    $(item.cost).textContent = cnt > 0 ? 'READY' : `${BOOSTER_COSTS[item.key]} COINS`;
+    $(item.cost).textContent = cnt > 0 ? 'READY' : (save.coins < BOOSTER_COSTS[item.key] ? 'WATCH AD' : `${BOOSTER_COSTS[item.key]} COINS`);
     $(item.btn).classList.toggle('armed', armedBooster === item.key);
   }
 
@@ -424,9 +436,8 @@ function updateUI() {
   } else {
     banner.classList.add('hidden');
   }
-  if (bannerWasHidden !== bannerHiddenNow && view === 'play') {
-    updateLayout();
-  }
+  // Booster instruction pill is an absolute overlay; never relayout/resize the board.
+  void bannerWasHidden; void bannerHiddenNow;
 
   // Settings toggles
   const sBtn = $('toggleSoundBtn');
@@ -570,7 +581,7 @@ function snapshotRun() {
     board: board.map((r) => r.slice()),
     tray: serializeTray(),
     score, streak, feverGauge, feverMovesLeft,
-    revivedThisRun, runCoinsEarned, earlyMoves, sparkTipShown,
+    revivedThisRun, runCoinsEarned, earlyMoves, runCoinProgress,
     dailyDate: dailyMeta ? dailyMeta.dateStr : null,
     dailyRngCalls: dailyRng && dailyRng.calls ? dailyRng.calls() : 0,
     savedAt: Date.now(),
@@ -616,7 +627,7 @@ function restoreRun(m) {
   revivedThisRun = !!snap.revivedThisRun;
   runCoinsEarned = snap.runCoinsEarned || 0;
   earlyMoves = snap.earlyMoves || 0;
-  sparkTipShown = !!snap.sparkTipShown;
+  runCoinProgress = Number(snap.runCoinProgress) || 0;
   runOver = false;
   pendingGameOver = false;
   armedBooster = null;
@@ -629,10 +640,7 @@ function restoreRun(m) {
     dailyMeta = null;
     dailyRng = null;
   }
-  coachActive = false;
-  nudgeSlot = -1;
-  invalidDropStreak = 0;
-  lastActionAt = performance.now();
+  firstCueActive = false; // resumed runs are never "move 1 of the first-ever game"
   enterPlayView();
   return true;
 }
@@ -647,7 +655,7 @@ function enterPlayView() {
   boosterDock.classList.remove('hidden');
   updateUI();
   updateLayout();
-  updateCoach();
+  updateFirstCue();
 }
 
 // ============================================================
@@ -690,12 +698,9 @@ function startRun(newMode = 'classic') {
   }
 
   earlyMoves = 0;
-  sparkTipShown = false;
-  invalidDropStreak = 0;
-  nudgeSlot = -1;
-  lastActionAt = performance.now();
-  coachActive = !save.tutorialSeen;
-  coachSlot = -1;
+  runCoinProgress = 0;
+  // Only the very first-ever game (cue never seen, no saved run in the other mode) shows the cue.
+  firstCueActive = !hasSeenFirstCue() && !getSavedRun(mode === 'daily' ? 'classic' : 'daily');
   enterPlayView();
   saveActiveRun();
 }
@@ -727,7 +732,7 @@ function goHome() {
   boosterDock.classList.add('hidden');
   gameOverModal.classList.add('hidden');
   helpModal.classList.add('hidden');
-  coachCue.classList.add('hidden');
+  hideFirstCue();
   homeScreen.classList.remove('hidden');
   homeScreen.inert = false;
   homeScreen.setAttribute('aria-hidden', 'false');
@@ -766,11 +771,11 @@ function triggerGameOver() {
   runOver = true;
   pendingGameOver = false;
   armedBooster = null;
-  coachCue.classList.add('hidden');
+  hideFirstCue();
   clearSavedRun(mode);
   sfxGameOver();
 
-  const completionBonus = Math.min(40, Math.max(10, Math.floor(score / 180) * 5));
+  const completionBonus = Math.min(6, Math.max(2, 2 + Math.floor(score / 25000)));
   runCoinsEarned += completionBonus;
   save.coins += completionBonus;
 
@@ -784,7 +789,7 @@ function triggerGameOver() {
     if (score > prevBest) save.dailyBestByDate[today] = score;
     const prevStars = save.dailyStarsByDate[today] || 0;
     if (starsEarned > prevStars) {
-      const starBonus = (starsEarned - prevStars) * 50;
+      const starBonus = (starsEarned - prevStars) * 2;
       save.coins += starBonus;
       runCoinsEarned += starBonus;
       save.dailyStarsByDate[today] = starsEarned;
@@ -828,8 +833,11 @@ function triggerGameOver() {
     dblBtn.disabled = false;
     dblBtn.style.opacity = '1';
   }
-  $('reviveCoinBtn').disabled = save.coins < BOOSTER_COSTS.revive;
-  $('reviveCoinBtn').style.opacity = save.coins < BOOSTER_COSTS.revive ? '0.5' : '1';
+  const shortCoins = save.coins < BOOSTER_COSTS.revive;
+  $('reviveCoinBtn').disabled = shortCoins;
+  $('reviveCoinBtn').style.opacity = shortCoins ? '0.55' : '1';
+  $('reviveCoinLabel').textContent = `REVIVE FOR ${BOOSTER_COSTS.revive} COINS`;
+  $('goReviveGroup').classList.toggle('short-coins', shortCoins && canRevive);
 
   gameOverModal.classList.remove('hidden');
   updateUI();
@@ -849,7 +857,6 @@ function performRevive() {
   const rng = mode === 'daily' && dailyRng ? dailyRng : Math.random;
   tray = dealFairTray(board, rng, score).tray;
   gameOverModal.classList.add('hidden');
-  lastActionAt = performance.now();
   updateUI();
   checkRunEnd();
   saveActiveRun();
@@ -861,7 +868,6 @@ function performRevive() {
 function tryActivateBooster(key) {
   if (view !== 'play' || runOver || pendingGameOver) return;
   sfxClick();
-  lastActionAt = performance.now();
 
   if (armedBooster === key) {
     armedBooster = null;
@@ -871,8 +877,8 @@ function tryActivateBooster(key) {
 
   const hasFree = (save.boosters[key] || 0) > 0;
   if (!hasFree && save.coins < BOOSTER_COSTS[key]) {
-    showToast('Need more Coins! Visit Prism Shop');
-    openModal('shopModal');
+    // Short on coins: offer a free rewarded-ad booster instead of bouncing to the shop.
+    openBoosterAdOffer(key);
     return;
   }
 
@@ -1047,8 +1053,8 @@ function computeDragSnap(piece, px, py, isTouch) {
 
 function onPointerDown(e) {
   if (view !== 'play' || runOver || pendingGameOver) return;
-  if (!shopModal.classList.contains('hidden') || !settingsModal.classList.contains('hidden') || !helpModal.classList.contains('hidden')) return;
-  lastActionAt = performance.now();
+  if (!shopModal.classList.contains('hidden') || !settingsModal.classList.contains('hidden') || !helpModal.classList.contains('hidden') || !$('boosterAdModal').classList.contains('hidden')) return;
+  dismissFirstCue(); // any touch ends the one-time cue forever
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
@@ -1071,8 +1077,6 @@ function onPointerDown(e) {
   const isTouch = e.pointerType === 'touch';
   const snap = computeDragSnap(piece, px, py, isTouch);
   drag = { slotIdx, piece, pointerX: px, pointerY: py, isTouch, ...snap };
-  nudgeSlot = -1;
-  if (!coachActive) setCueVisible(false);
   sfxPickup();
   canvas.setPointerCapture?.(e.pointerId);
 }
@@ -1104,8 +1108,13 @@ function commitPiecePlacement(slotIdx, r, c) {
   }
 
   if (res.coinsEarned > 0) {
-    save.coins += res.coinsEarned;
-    runCoinsEarned += res.coinsEarned;
+    runCoinProgress += res.coinsEarned;
+    const whole = Math.floor(runCoinProgress + 1e-9);
+    if (whole > 0) {
+      runCoinProgress -= whole;
+      save.coins += whole;
+      runCoinsEarned += whole;
+    }
   }
   if (res.freeBombGranted) {
     save.boosters.bomb += 1;
@@ -1162,18 +1171,7 @@ function commitPiecePlacement(slotIdx, r, c) {
 
   dealNextTrayIfEmpty();
   earlyMoves++;
-  invalidDropStreak = 0;
-  nudgeSlot = -1;
-  lastActionAt = performance.now();
-  if (coachActive) completeCoach();
-  else setCueVisible(false);
-  if (!sparkTipShown && earlyMoves >= 2 && res.clears.chainCells.length === 0 && !save.tutorialSeen) {
-    sparkTipShown = true;
-    showToast('Tip: 4+ same color in a cleared line = SPARK CHAIN');
-  }
-  if (earlyMoves >= 3 && !save.tutorialSeen) {
-    save.tutorialSeen = true;
-  }
+  dismissFirstCue();
   updateUI();
   checkRunEnd();
   saveActiveRun();
@@ -1187,12 +1185,9 @@ function onPointerUp() {
   if (d.valid) {
     commitPiecePlacement(d.slotIdx, d.targetR, d.targetC);
   } else {
+    // Invalid drop: tactile feedback only (sound + haptic), no tip pop-ups.
     sfxInvalid();
-    invalidDropStreak++;
-    lastActionAt = performance.now();
-    const onBoard = d.topLeftX + cellPx > boardX && d.topLeftX < boardX + boardPx && d.topLeftY + cellPx > boardY && d.topLeftY < boardY + boardPx;
-    showToast(onBoard ? "Can't drop there - cells are filled or off the board" : 'Drag the piece onto empty board cells');
-    if (invalidDropStreak >= 2 || coachActive) nudgeValidMove();
+    dismissFirstCue();
   }
 }
 
@@ -1201,7 +1196,6 @@ let lastTs = 0;
 function drawFrame(ts) {
   framesDrawn++;
   const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016);
-  updateIdleNudge(ts);
   lastTs = ts;
 
   if (displayScore < score) {
@@ -1402,9 +1396,8 @@ function drawFrame(ts) {
     }
   }
 
-  if (!drag && !armedBooster && !pendingGameOver && !runOver) {
-    if (coachActive) drawTrayHighlight(coachSlot, ts, '#FFE066');
-    else if (nudgeSlot >= 0) drawTrayHighlight(nudgeSlot, ts, '#60EFFF');
+  if (firstCueActive && !drag && !armedBooster && !pendingGameOver && !runOver && view === 'play') {
+    drawTrayHighlight(firstPlayableSlot(), ts, '#FFE066');
   }
 
   if (drag) {
@@ -1475,58 +1468,34 @@ function listPlacementsSafe(shape) {
   return false;
 }
 
-function positionCoach() {
-  if (coachCue.classList.contains('hidden')) return;
-  // Anchor the cue in its reserved lane between the HUD and the board frame, never covering play
-  const hudBottom = gameHud.getBoundingClientRect().bottom;
-  const cueH = coachCue.offsetHeight || 42;
-  const laneTop = hudBottom + 2;
-  const laneBottom = boardY - 10 - 4; // board frame extends 10px above boardY
-  let top = laneBottom - cueH;
-  if (top < laneTop) top = laneTop;
+function positionFirstCue() {
+  if (!coachCue || coachCue.classList.contains('hidden')) return;
+  // Float the pill over the bottom edge of the board (absolute overlay, 0px of layout flow).
+  const cueH = coachCue.offsetHeight || 36;
+  const top = boardY + boardPx - cueH - Math.max(8, cellPx * 0.22);
   coachCue.style.top = Math.round(top) + 'px';
 }
 
-function setCueVisible(show) {
-  const was = !coachCue.classList.contains('hidden');
+function hideFirstCue() {
+  if (coachCue) coachCue.classList.add('hidden');
+}
+
+function updateFirstCue() {
+  if (!coachCue) return;
+  const show = firstCueActive && view === 'play' && !runOver && earlyMoves === 0;
   coachCue.classList.toggle('hidden', !show);
-  if (was !== show && view === 'play') updateLayout();
-  if (show) positionCoach();
-}
-
-function updateCoach() {
-  if (view !== 'play' || !coachActive || runOver) {
-    setCueVisible(false);
-    return;
-  }
-  coachSlot = firstPlayableSlot();
-  $('coachCueText').textContent = 'Drag a tray piece onto the board';
-  setCueVisible(true);
-}
-
-function completeCoach() {
-  coachActive = false;
-  coachSlot = -1;
-  setCueVisible(false);
-}
-
-function nudgeValidMove() {
-  nudgeSlot = firstPlayableSlot();
-  if (coachActive) {
-    $('coachCueText').textContent = 'Drag a glowing piece onto empty cells';
+  if (show) {
+    $('coachCueText').textContent = 'Drag a block onto the grid';
+    positionFirstCue();
   }
 }
 
-function updateIdleNudge(now) {
-  if (view !== 'play' || runOver || pendingGameOver || drag) return;
-  if (earlyMoves > 6 && !coachActive) return; // only guide early play
-  if (now - lastActionAt > 4000 && nudgeSlot === -1) {
-    nudgeValidMove();
-    if (!coachActive && earlyMoves <= 6) {
-      $('coachCueText').textContent = 'Drag a glowing piece onto empty cells';
-      setCueVisible(true);
-    }
-  }
+// Hide the one-time cue and persist the flag so it never appears again.
+function dismissFirstCue() {
+  if (!firstCueActive) return;
+  firstCueActive = false;
+  hideFirstCue();
+  markFirstCueSeen();
 }
 
 function drawTrayHighlight(slotIdx, ts, color) {
@@ -1630,14 +1599,45 @@ function openModal(id) {
 function closeModal(id) {
   sfxClick();
   $(id).classList.add('hidden');
-  lastActionAt = performance.now();
   // Never leave a terminal state without visible UI
   if (view === 'play' && runOver && gameOverModal.classList.contains('hidden')) {
     gameOverModal.classList.remove('hidden');
   }
 }
 
+// Booster rewarded-ad offer: shown when the player has no free booster and too few coins.
+let boosterAdKey = null;
+const BOOSTER_NAMES = { bomb: 'PRISM BOMB', shuffle: 'TRAY SHUFFLE', zap: 'COLOR ZAP' };
+function openBoosterAdOffer(key) {
+  boosterAdKey = key;
+  const ico = $('boosterAdIco');
+  ico.setAttribute('data-icon', key);
+  if (ICONS[key]) ico.innerHTML = ICONS[key];
+  $('boosterAdTitle').textContent = BOOSTER_NAMES[key];
+  $('boosterAdText').textContent = `Costs ${BOOSTER_COSTS[key]} coins (you have ${save.coins}). Watch a short ad to use it free!`;
+  openModal('boosterAdModal');
+}
+async function watchBoosterAd() {
+  const key = boosterAdKey;
+  if (!key) return;
+  sfxClick();
+  const res = await showRewardedAd();
+  if (!res.rewarded) {
+    showToast('Ad not ready yet — try again soon');
+    return;
+  }
+  closeModal('boosterAdModal');
+  save.boosters[key] = (save.boosters[key] || 0) + 1;
+  persistSave();
+  sfxCoin();
+  boosterAdKey = null;
+  tryActivateBooster(key);
+}
+
 function bindEvents() {
+  $('boosterAdWatchBtn').addEventListener('click', watchBoosterAd);
+  $('boosterAdShopBtn').addEventListener('click', () => { closeModal('boosterAdModal'); openModal('shopModal'); });
+  $('boosterAdCloseBtn').addEventListener('click', () => closeModal('boosterAdModal'));
   $('playClassicBtn').addEventListener('click', () => continueOrStart('classic'));
   $('playDailyBtn').addEventListener('click', () => continueOrStart('daily'));
   $('newGameBtn').addEventListener('click', () => startRun('classic'));
@@ -1724,7 +1724,7 @@ function bindEvents() {
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
-  window.addEventListener('resize', () => { updateLayout(); positionCoach(); });
+  window.addEventListener('resize', () => { updateLayout(); positionFirstCue(); });
   const saveOnLeave = () => { saveActiveRun(); persistSave(); };
   window.addEventListener('pagehide', saveOnLeave);
   document.addEventListener('visibilitychange', () => {
@@ -1735,10 +1735,11 @@ function bindEvents() {
 }
 
 window.__SPARK_QA__ = {
-  getState: () => ({ view, mode, runOver, pendingGameOver, coachActive, score, streak, feverGauge, feverMovesLeft, coins: save.coins, boosters: save.boosters, removeAds: save.removeAds, starterPackOwned: save.starterPackOwned, trayCount: tray.filter(Boolean).length }),
+  getState: () => ({ view, mode, runOver, pendingGameOver, firstCueActive, score, streak, feverGauge, feverMovesLeft, coins: save.coins, boosters: save.boosters, removeAds: save.removeAds, starterPackOwned: save.starterPackOwned, trayCount: tray.filter(Boolean).length }),
   getDragState: () => (drag ? { slotIdx: drag.slotIdx, px: drag.pointerX, py: drag.pointerY, tlx: drag.topLeftX, tly: drag.topLeftY, valid: drag.valid, isTouch: drag.isTouch } : null),
   getFrameStats: () => ({ loops: rafLoopsStarted, frames: framesDrawn }),
   getFullState: () => ({ board: board.map((r) => r.slice()), tray: tray.map((p) => (p ? { uid: p.uid, shape: { id: p.shape.id, cells: p.shape.cells }, color: p.color } : null)), runOver, revivedThisRun }),
+  qaSetWallet: (coins, boosters) => { save.coins = coins; save.boosters = { ...save.boosters, ...boosters }; persistSave(); updateUI(); },
   getBoardMetrics: () => ({ boardX, boardY, boardPx, cellPx, trayY, trayH }),
   getTraySlotCenter: (i) => getTraySlotRect(i),
   stageShowcaseBoard: () => {

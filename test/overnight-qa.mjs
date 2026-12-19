@@ -66,6 +66,7 @@ function simulate(seed, mode) {
   let score = 0, moves = 0, lines = 0, chains = 0, fevers = 0;
   let streak = 0, feverGauge = 0, feverMovesLeft = 0;
   let unfairTrays = 0, deals = 1, maxMoves = 3000;
+  let coinAcc = 0;
   while (moves < maxMoves) {
     if (!hasAnyMove(board, tray)) {
       break;
@@ -75,6 +76,7 @@ function simulate(seed, mode) {
     board = res.board; tray[mv.i] = null;
     score += res.points; streak = res.streak; feverGauge = res.feverGauge; feverMovesLeft = res.feverMovesLeft;
     lines += res.clears.totalLines;
+    coinAcc += res.coinsEarned;
     if (res.clears.chainCells.length > 0) chains++;
     if (res.feverTriggered) fevers++;
     moves++;
@@ -85,7 +87,10 @@ function simulate(seed, mode) {
       if (playablePlacementsExist(board) && !hasAnyMove(board, tray)) unfairTrays++;
     }
   }
-  return { seed, mode, score, moves, lines, chains, fevers, deals, unfairTrays, firstTrayPlayable, ended: moves < maxMoves };
+  // Build 3 economy: whole coins banked from play + end-of-run completion bonus (mirrors game.js)
+  const completionBonus = Math.min(6, Math.max(2, 2 + Math.floor(score / 25000)));
+  const coinsEarned = Math.floor(coinAcc + 1e-9) + completionBonus;
+  return { seed, mode, score, moves, lines, chains, fevers, deals, unfairTrays, firstTrayPlayable, coinsEarned, ended: moves < maxMoves };
 }
 
 console.log('=== A. 50-board headless simulation ===');
@@ -107,6 +112,10 @@ report.sim = {
   impossibleFirstTurns: sims.filter((s) => !s.firstTrayPlayable).length,
   unfairTrays: sims.reduce((a, s) => a + s.unfairTrays, 0),
   allEnded: sims.every((s) => s.ended),
+  avgCoinsEarnedPerGame: avg('coinsEarned'),
+  classicAvgCoins: +(classic.reduce((a, s) => a + s.coinsEarned, 0) / classic.length).toFixed(1),
+  dailyAvgCoins: +(daily.reduce((a, s) => a + s.coinsEarned, 0) / daily.length).toFixed(1),
+  maxCoinsEarned: Math.max(...sims.map((s) => s.coinsEarned)),
   classicAvgScore: +(classic.reduce((a, s) => a + s.score, 0) / classic.length).toFixed(1),
   dailyAvgScore: +(daily.reduce((a, s) => a + s.score, 0) / daily.length).toFixed(1),
 };
@@ -267,7 +276,9 @@ async function runDevice(dev) {
     const trayTop = m.trayY;
     const overlapsBoard = coach.rect.bottom > m.boardY && coach.rect.top < m.boardY + m.boardPx;
     const overlapsTray = coach.rect.bottom > trayTop && coach.rect.top < trayTop + m.trayH;
-    check(!overlapsBoard && !overlapsTray, dev.name + ' coach cue does not cover board or tray');
+    // Build 3: the one-time cue is an absolute, non-blocking overlay floating over the board's bottom edge (0px layout flow)
+    const cueStyle = await page.evaluate(() => { const cs = getComputedStyle(document.querySelector('#coachCue')); return cs.position + '/' + cs.pointerEvents; });
+    check(cueStyle === 'absolute/none' && !overlapsTray, dev.name + ' one-time cue is a non-blocking absolute overlay (' + cueStyle + ') that does not cover the tray');
     check(coach.rect.left >= 0 && coach.rect.right <= dev.width && coach.rect.top >= 0, dev.name + ' coach cue unclipped');
   }
   check(await page.evaluate(() => !!document.querySelector('#hudHelpBtn')), dev.name + ' top-bar ? How to Play button present');
@@ -429,7 +440,12 @@ async function runDevice(dev) {
 
   // Revive with coins
   const coinsBeforeRevive = (await snap(page)).coins;
-  await page.click('#reviveCoinBtn');
+  // Build 3 economy: a 25-coin player cannot afford the 100-coin revive -> use the prominent Free Rewarded Ad revive
+  if (coinsBeforeRevive >= 100) await page.click('#reviveCoinBtn');
+  else {
+    check(await page.evaluate(() => document.querySelector('#reviveCoinBtn').disabled), dev.name + ' coin Revive disabled when coins (' + coinsBeforeRevive + ') < 100');
+    await page.click('#reviveAdBtn');
+  }
   await page.waitForTimeout(400);
   const rv = await snap(page);
   check(!(await visible(page, '#gameOverModal')) && rv.view === 'play' && !rv.runOver, dev.name + ' coin Revive closes modal and resumes play');

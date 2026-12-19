@@ -950,3 +950,41 @@ html, body {
   .help-text span { font-size: 16px; }
   .btn-newgame { min-height: 54px; font-size: 18px; }
 }
+
+
+/* ===== Build 3: zero-shrink overlays + booster ad offer ===== */
+/* One-time first-move cue: absolute overlay floating over the board's bottom edge; never in layout flow. */
+.coach-cue.first-cue {
+  position: absolute;
+  pointer-events: none;
+  z-index: 6;
+  font-size: 14px;
+  padding: 6px 14px 6px 10px;
+  background: linear-gradient(180deg, rgba(36, 24, 92, 0.9), rgba(16, 10, 48, 0.94));
+}
+.coach-cue.first-cue .coach-arrow { transform: rotate(180deg); }
+
+/* Booster instruction pill: absolute overlay pinned just under the HUD, never grows the HUD. */
+.booster-banner {
+  position: absolute;
+  top: 100%;
+  left: 12px;
+  right: 12px;
+  margin-top: 6px;
+  z-index: 8;
+}
+
+.booster-ad-card { align-items: center; text-align: center; gap: 12px; }
+.booster-ad-ico { width: 64px; height: 64px; display: grid; place-items: center; border-radius: 20px;
+  background: radial-gradient(circle at 40% 30%, rgba(255, 224, 125, 0.35), rgba(120, 60, 255, 0.25));
+  border: 1.5px solid rgba(255, 224, 125, 0.5); }
+.booster-ad-ico .ico, .booster-ad-ico svg { width: 42px; height: 42px; }
+.booster-ad-title { font-size: 24px; letter-spacing: 0.04em; color: #FFE58A; margin: 0; }
+.booster-ad-text { font-size: 15px; color: #E6ECFF; margin: 0 0 4px; line-height: 1.35; }
+.booster-ad-card .btn-3d, .booster-ad-card .btn-ghost { width: 100%; }
+
+/* Revive: rewarded ad is the prominent primary option, especially when coins are short. */
+.btn-revive-ad { min-height: 64px; font-size: 19px; letter-spacing: 0.03em;
+  box-shadow: 0 6px 0 #780D47, 0 0 26px rgba(255, 61, 139, 0.55), inset 0 2px 0 rgba(255, 255, 255, 0.38); }
+.go-revive-group.short-coins .btn-revive-ad { box-shadow: 0 6px 0 #780D47, 0 0 34px rgba(255, 110, 180, 0.85), inset 0 2px 0 rgba(255, 255, 255, 0.45); }
+@media (min-width: 768px) { .btn-revive-ad { min-height: 84px; font-size: 23px; } }

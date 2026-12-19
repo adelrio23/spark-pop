@@ -52,9 +52,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- AdMob. GADApplicationIdentifier: Google official iOS TEST App ID during development.
-	     TODO: Replace with live Spark Pop AdMob iOS App ID before App Store release
-	     (and flip USE_LIVE_ADS = true + LIVE_AD_UNITS in src/ads.js). -->
+	<!-- AdMob. GADApplicationIdentifier: LIVE Spark Pop AdMob iOS App ID
+	     (ca-app-pub-8642308061772821~5918095837; USE_LIVE_ADS = true in src/ads.js). -->
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-8642308061772821~5918095837</string>
 	<key>NSUserTrackingUsageDescription</key>
