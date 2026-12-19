@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Spark Pop</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <div class="bg-nebula" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- HOME OVERLAY -->
+    <section id="homeScreen" class="screen home-screen">
+      <div class="home-top">
+        <button id="homeCoinsBtn" class="pill pill-coin" aria-label="Open Shop">
+          <span class="ico" data-icon="coin"></span>
+          <span id="homeCoinsVal">250</span>
+          <span class="plus-badge">+</span>
+        </button>
+        <div class="home-top-actions">
+          <button id="homeShopBtn" class="icon-btn icon-btn-gem" aria-label="Shop">
+            <span class="ico" data-icon="shop"></span>
+          </button>
+          <button id="homeSettingsBtn" class="icon-btn" aria-label="Settings">
+            <span class="ico" data-icon="gear"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="home-center">
+        <div class="brand-emblem" aria-hidden="true">
+          <canvas id="logoCanvas" width="320" height="320"></canvas>
+        </div>
+        <h1 class="brand-title">
+          <span class="brand-spark">SPARK</span>
+          <span class="brand-boom">POP</span>
+        </h1>
+        <p class="brand-tagline">SPARK CHAINS &bull; FEVER PRISM BOMBS</p>
+
+        <div class="home-stats-row">
+          <div class="stat-chip">
+            <span class="ico stat-ico" data-icon="crown"></span>
+            <div class="stat-text">
+              <span class="stat-lbl">BEST SCORE</span>
+              <span id="homeBestVal" class="stat-num">0</span>
+            </div>
+          </div>
+          <div class="stat-chip">
+            <span class="ico stat-ico" data-icon="flame"></span>
+            <div class="stat-text">
+              <span class="stat-lbl">DAILY STREAK</span>
+              <span id="homeStreakVal" class="stat-num">0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="home-cta-stack">
+          <button id="playClassicBtn" class="btn-3d btn-primary">
+            <span class="ico btn-ico" data-icon="play"></span>
+            <span>CLASSIC PLAY</span>
+          </button>
+          <button id="playDailyBtn" class="btn-3d btn-daily">
+            <span class="ico btn-ico" data-icon="calendar"></span>
+            <div class="btn-daily-text">
+              <span>DAILY CHALLENGE</span>
+              <small id="homeDailySub">Earn 3 Stars &amp; +150 Coins</small>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <div class="home-footer">
+        <div class="mechanic-pill">4+ SAME COLOR IN LINE = <strong>SPARK CHAIN</strong></div>
+      </div>
+    </section>
+
+    <!-- GAMEPLAY HUD -->
+    <header id="gameHud" class="game-hud hidden">
+      <div class="hud-top">
+        <button id="hudHomeBtn" class="icon-btn icon-btn-sm" aria-label="Home">
+          <span class="ico" data-icon="home"></span>
+        </button>
+
+        <div class="hud-score-cluster">
+          <div class="hud-best-row">
+            <span class="ico hud-crown" data-icon="crown"></span>
+            <span id="hudBestVal">0</span>
+            <span id="hudModeBadge" class="mode-badge hidden">DAILY</span>
+          </div>
+          <div id="hudScoreVal" class="hud-score-val">0</div>
+        </div>
+
+        <div class="hud-right">
+          <button id="hudCoinsBtn" class="pill pill-coin pill-sm" aria-label="Open Shop">
+            <span class="ico" data-icon="coin"></span>
+            <span id="hudCoinsVal">250</span>
+          </button>
+          <button id="hudSettingsBtn" class="icon-btn icon-btn-sm" aria-label="Settings">
+            <span class="ico" data-icon="gear"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Fever / Daily Progress Strip -->
+      <div class="hud-meters">
+        <div id="feverBarWrap" class="fever-bar-wrap">
+          <div class="fever-label-row">
+            <span class="fever-title"><span class="ico mini-ico" data-icon="flame"></span><span id="feverLabel">FEVER CHARGE</span></span>
+            <span id="streakPill" class="streak-pill hidden">STREAK x2</span>
+          </div>
+          <div class="fever-track">
+            <div id="feverFill" class="fever-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="dailyProgressWrap" class="daily-progress-wrap hidden">
+          <div class="daily-stars-row">
+            <span id="dailyGoalText">GOAL 2,200</span>
+            <div class="stars-group">
+              <span class="star-slot" id="dStar1" data-icon="star"></span>
+              <span class="star-slot" id="dStar2" data-icon="star"></span>
+              <span class="star-slot" id="dStar3" data-icon="star"></span>
+            </div>
+          </div>
+          <div class="daily-track">
+            <div id="dailyFill" class="daily-fill" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Booster Hint Banner -->
+      <div id="boosterBanner" class="booster-banner hidden">
+        <span id="boosterBannerText">Tap any cell to detonate 3x3 Prism Bomb!</span>
+        <button id="cancelBoosterBtn" class="banner-cancel">CANCEL</button>
+      </div>
+    </header>
+
+    <!-- BOOSTER DOCK (anchored cleanly at bottom safe-area) -->
+    <footer id="boosterDock" class="booster-dock hidden">
+      <button id="boosterBombBtn" class="booster-btn booster-bomb" data-booster="bomb">
+        <span class="booster-badge" id="bombCountBadge">1</span>
+        <span class="ico booster-ico" data-icon="bomb"></span>
+        <span class="booster-name">PRISM BOMB</span>
+        <span class="booster-cost" id="bombCostTag">FREE</span>
+      </button>
+      <button id="boosterShuffleBtn" class="booster-btn booster-shuffle" data-booster="shuffle">
+        <span class="booster-badge" id="shuffleCountBadge">1</span>
+        <span class="ico booster-ico" data-icon="shuffle"></span>
+        <span class="booster-name">SHUFFLE</span>
+        <span class="booster-cost" id="shuffleCostTag">FREE</span>
+      </button>
+      <button id="boosterZapBtn" class="booster-btn booster-zap" data-booster="zap">
+        <span class="booster-badge" id="zapCountBadge">1</span>
+        <span class="ico booster-ico" data-icon="zap"></span>
+        <span class="booster-name">COLOR ZAP</span>
+        <span class="booster-cost" id="zapCostTag">FREE</span>
+      </button>
+    </footer>
+
+    <!-- SHOP MODAL (StoreKit 2 IAP) -->
+    <div id="shopModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Shop">
+      <div class="modal-card shop-card">
+        <div class="modal-header">
+          <div class="modal-title-row">
+            <span class="ico modal-title-ico" data-icon="shop"></span>
+            <h2>PRISM SHOP</h2>
+          </div>
+          <button class="icon-btn icon-btn-sm modal-close" data-close="shopModal" aria-label="Close Shop">
+            <span class="ico" data-icon="close"></span>
+          </button>
+        </div>
+
+        <div class="shop-balance-bar">
+          <span class="shop-bal-lbl">YOUR BALANCE</span>
+          <div class="pill pill-coin pill-sm">
+            <span class="ico" data-icon="coin"></span>
+            <span id="shopCoinsVal">250</span>
+          </div>
+        </div>
+
+        <div id="shopItemsList" class="shop-items-list"></div>
+
+        <div class="shop-footer">
+          <button id="shopRestoreBtn" class="btn-ghost">
+            <span class="ico mini-ico" data-icon="refresh"></span>
+            <span>Restore Purchases</span>
+          </button>
+          <p class="shop-note">Purchases are processed securely via Apple App Store.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- SETTINGS MODAL -->
+    <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Settings">
+      <div class="modal-card settings-card">
+        <div class="modal-header">
+          <div class="modal-title-row">
+            <span class="ico modal-title-ico" data-icon="gear"></span>
+            <h2>SETTINGS</h2>
+          </div>
+          <button class="icon-btn icon-btn-sm modal-close" data-close="settingsModal" aria-label="Close Settings">
+            <span class="ico" data-icon="close"></span>
+          </button>
+        </div>
+
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="setting-left">
+              <span class="ico setting-ico" data-icon="soundOn"></span>
+              <span>Sound Effects</span>
+            </div>
+            <button id="toggleSoundBtn" class="toggle-btn on" role="switch" aria-checked="true">ON</button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-left">
+              <span class="ico setting-ico" data-icon="vibrate"></span>
+              <span>Haptic Feedback</span>
+            </div>
+            <button id="toggleHapticsBtn" class="toggle-btn on" role="switch" aria-checked="true">ON</button>
+          </div>
+        </div>
+
+        <div class="settings-actions">
+          <button id="settingsRestoreBtn" class="btn-3d btn-secondary">
+            <span class="ico btn-ico" data-icon="refresh"></span>
+            <span>RESTORE PURCHASES</span>
+          </button>
+          <button id="settingsRestartBtn" class="btn-3d btn-danger hidden">
+            <span>RESTART RUN</span>
+          </button>
+        </div>
+
+        <p class="settings-version">Spark Pop v1.0.0 &bull; River Development</p>
+      </div>
+    </div>
+
+    <!-- GAME OVER / DAILY COMPLETE MODAL -->
+    <div id="gameOverModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Run Complete">
+      <div class="modal-card gameover-card">
+        <div id="goBadge" class="go-badge">NO MOVES LEFT</div>
+        <h2 id="goTitle" class="go-title">RUN COMPLETE</h2>
+
+        <div id="goStarsRow" class="go-stars-row hidden">
+          <span class="go-star" id="goStar1" data-icon="star"></span>
+          <span class="go-star" id="goStar2" data-icon="star"></span>
+          <span class="go-star" id="goStar3" data-icon="star"></span>
+        </div>
+
+        <div class="go-score-box">
+          <div class="go-score-col">
+            <span class="go-lbl">SCORE</span>
+            <span id="goScoreVal" class="go-val">0</span>
+          </div>
+          <div class="go-divider"></div>
+          <div class="go-score-col">
+            <span class="go-lbl">BEST</span>
+            <span id="goBestVal" class="go-val go-val-gold">0</span>
+          </div>
+        </div>
+
+        <div class="go-reward-row">
+          <span class="ico mini-ico" data-icon="coin"></span>
+          <span id="goCoinsEarned">+25 Coins Earned</span>
+        </div>
+
+        <button id="doubleCoinsAdBtn" class="btn-3d btn-secondary" style="min-height:46px;font-size:15px;">
+          <span class="ico btn-ico" data-icon="video"></span>
+          <span>2X COINS BONUS (AD)</span>
+        </button>
+        <div id="goReviveGroup" class="go-revive-group">
+          <button id="reviveAdBtn" class="btn-3d btn-revive-ad">
+            <span class="ico btn-ico" data-icon="video"></span>
+            <span>FREE BLAST REVIVE (AD)</span>
+          </button>
+          <button id="reviveCoinBtn" class="btn-3d btn-revive-coin">
+            <span class="ico btn-ico" data-icon="coin"></span>
+            <span>REVIVE FOR 150 COINS</span>
+          </button>
+        </div>
+
+        <div class="go-bottom-btns">
+          <button id="goPlayAgainBtn" class="btn-3d btn-primary">
+            <span class="ico btn-ico" data-icon="play"></span>
+            <span>PLAY AGAIN</span>
+          </button>
+          <button id="goHomeBtn" class="btn-ghost">HOME</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./game.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "spark-pop",
+  "version": "1.0.0",
+  "description": "Spark Pop — Vibrant 8x8 block puzzle with Spark Chains, Fever Prism Bombs, Daily Challenge & StoreKit 2 IAP",
+  "type": "module",
+  "scripts": {
+    "test": "node test/engine.test.mjs",
+    "sync:web": "node ios-app/scripts/sync-web.mjs",
+    "serve": "python3 -m http.server 8766 --directory src"
+  },
+  "private": true
+}

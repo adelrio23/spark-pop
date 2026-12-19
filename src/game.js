@@ -1,0 +1,1411 @@
+// Spark Pop — Commercial 60fps Canvas Renderer, Touch/Mouse Controller, Juice, Boosters & StoreKit 2 Shop
+
+import {
+  BOARD_SIZE,
+  COLORS,
+  BOOSTER_COSTS,
+  createEmptyBoard,
+  getShapeBounds,
+  canPlace,
+  hasAnyMove,
+  previewPlacement,
+  resolveMove,
+  applyPrismBomb,
+  applyColorZap,
+  applyReviveBlast,
+  dealFairTray,
+  createDailyChallenge,
+  getTodayDateStr,
+  mulberry32,
+} from './engine.js';
+import {
+  setSoundEnabled,
+  setHapticsEnabled,
+  sfxPickup,
+  sfxDrop,
+  sfxInvalid,
+  sfxClear,
+  sfxSparkChain,
+  sfxFever,
+  sfxBomb,
+  sfxCoin,
+  sfxClick,
+  sfxGameOver,
+} from './audio.js';
+import {
+  initAds,
+  setRemoveAdsOwned,
+  maybeShowInterstitialOnRunEnd,
+  showRewardedAd,
+  isRewardedAvailable,
+} from './ads.js';
+import {
+  PRODUCT_CATALOG,
+  loadStoreProducts,
+  purchaseProduct,
+  restoreStorePurchases,
+  fetchOwnedEntitlements,
+  subscribeTransactionUpdates,
+} from './iap.js';
+import { ICONS } from './icons.js';
+
+const STORAGE_KEY = 'sparkpop_save_v1';
+
+const defaultSave = () => ({
+  bestScore: 0,
+  coins: 250,
+  boosters: { bomb: 1, shuffle: 1, zap: 1 },
+  sound: true,
+  haptics: true,
+  removeAds: false,
+  starterPackOwned: false,
+  dailyStreak: 0,
+  lastDailyDate: '',
+  dailyBestByDate: {},
+  dailyStarsByDate: {},
+});
+
+function loadSave() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    const base = defaultSave();
+    return {
+      ...base,
+      ...raw,
+      boosters: { ...base.boosters, ...(raw.boosters || {}) },
+      dailyBestByDate: { ...(raw.dailyBestByDate || {}) },
+      dailyStarsByDate: { ...(raw.dailyStarsByDate || {}) },
+    };
+  } catch {
+    return defaultSave();
+  }
+}
+
+let save = loadSave();
+function persistSave() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(save)); } catch {}
+}
+
+// Inject all custom SVG icons (ZERO Unicode emojis)
+function hydrateIcons() {
+  document.querySelectorAll('[data-icon]').forEach((el) => {
+    const key = el.getAttribute('data-icon');
+    if (ICONS[key]) el.innerHTML = ICONS[key];
+  });
+}
+
+// DOM Elements
+const $ = (id) => document.getElementById(id);
+const appEl = $('app');
+const canvas = $('gameCanvas');
+const ctx = canvas.getContext('2d');
+const homeScreen = $('homeScreen');
+const gameHud = $('gameHud');
+const boosterDock = $('boosterDock');
+const shopModal = $('shopModal');
+const settingsModal = $('settingsModal');
+const gameOverModal = $('gameOverModal');
+const toastEl = $('toast');
+
+// Runtime State
+let view = 'home'; // 'home' | 'play'
+let mode = 'classic'; // 'classic' | 'daily'
+let board = createEmptyBoard();
+let tray = [null, null, null];
+let score = 0;
+let displayScore = 0;
+let streak = 0;
+let feverGauge = 0;
+let feverMovesLeft = 0;
+let revivedThisRun = false;
+let runCoinsEarned = 0;
+let runOver = false;
+let dailyMeta = null;
+let dailyRng = null;
+let armedBooster = null; // null | 'bomb' | 'zap'
+let storeProducts = PRODUCT_CATALOG.map((p) => ({ ...p, displayPrice: p.price }));
+
+// Layout metrics (computed on resize)
+let W = 440, H = 956, DPR = 1;
+let boardX = 0, boardY = 0, boardPx = 360, cellPx = 44;
+let trayY = 600, trayH = 130;
+
+// Dragging state
+let drag = null; // { slotIdx, piece, pointerX, pointerY, targetR, targetC, valid, preview, isTouch }
+
+// Juice & VFX state
+const motes = Array.from({ length: 34 }, () => ({
+  x: Math.random(),
+  y: Math.random(),
+  r: 1.2 + Math.random() * 2.6,
+  vy: -0.008 - Math.random() * 0.016,
+  phase: Math.random() * Math.PI * 2,
+  hue: Math.random() < 0.5 ? '#70E8FF' : (Math.random() < 0.5 ? '#D48CFF' : '#FFE17D'),
+}));
+let particles = [];
+let beams = [];
+let shockwaves = [];
+let chainArcs = [];
+let popups = [];
+let cellPopAnims = []; // { r, c, t }
+let shakeTime = 0;
+let shakeAmp = 0;
+let toastTimer = null;
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 2400);
+}
+
+// ============================================================
+// 3D GLOSSY JEWEL RENDERER (used by main board, tray & home logo)
+// ============================================================
+function roundRectPath(c, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + rr, y);
+  c.arcTo(x + w, y, x + w, y + h, rr);
+  c.arcTo(x + w, y + h, x, y + h, rr);
+  c.arcTo(x, y + h, x, y, rr);
+  c.arcTo(x, y, x + w, y, rr);
+  c.closePath();
+}
+
+function drawJewelBlock(c, x, y, size, colorIdx, alpha = 1, scale = 1, highlightGlow = false) {
+  const pal = COLORS[colorIdx % COLORS.length];
+  c.save();
+  c.globalAlpha = alpha;
+  if (scale !== 1) {
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    c.translate(cx, cy);
+    c.scale(scale, scale);
+    c.translate(-cx, -cy);
+  }
+
+  const pad = Math.max(1.5, size * 0.055);
+  const bx = x + pad;
+  const by = y + pad;
+  const bs = size - pad * 2;
+  const rad = Math.max(4, bs * 0.22);
+
+  if (highlightGlow) {
+    c.shadowColor = pal.hex;
+    c.shadowBlur = bs * 0.55;
+  }
+
+  // Bottom 3D lip shadow
+  roundRectPath(c, bx, by + bs * 0.06, bs, bs, rad);
+  c.fillStyle = pal.dark;
+  c.fill();
+  c.shadowBlur = 0;
+
+  // Main pillow gradient body
+  const grad = c.createLinearGradient(bx, by, bx + bs, by + bs);
+  grad.addColorStop(0, pal.light);
+  grad.addColorStop(0.32, pal.hex);
+  grad.addColorStop(1, pal.dark);
+  roundRectPath(c, bx, by, bs, bs * 0.94, rad);
+  c.fillStyle = grad;
+  c.fill();
+
+  // Inner faceted gem plate
+  const inset = bs * 0.16;
+  const innerGrad = c.createLinearGradient(bx + inset, by + inset, bx + bs - inset, by + bs - inset);
+  innerGrad.addColorStop(0, 'rgba(255,255,255,0.38)');
+  innerGrad.addColorStop(0.5, 'rgba(255,255,255,0.06)');
+  innerGrad.addColorStop(1, 'rgba(0,0,0,0.22)');
+  roundRectPath(c, bx + inset, by + inset, bs - inset * 2, bs * 0.94 - inset * 2, Math.max(3, rad * 0.55));
+  c.fillStyle = innerGrad;
+  c.fill();
+
+  // Top-left specular gloss arc
+  c.save();
+  roundRectPath(c, bx + bs * 0.09, by + bs * 0.07, bs * 0.82, bs * 0.36, rad * 0.7);
+  const gloss = c.createLinearGradient(bx, by, bx, by + bs * 0.42);
+  gloss.addColorStop(0, 'rgba(255,255,255,0.68)');
+  gloss.addColorStop(1, 'rgba(255,255,255,0.0)');
+  c.fillStyle = gloss;
+  c.fill();
+  c.restore();
+
+  // Crisp bright specular dot
+  c.fillStyle = 'rgba(255,255,255,0.85)';
+  c.beginPath();
+  c.ellipse(bx + bs * 0.23, by + bs * 0.2, bs * 0.075, bs * 0.045, -0.5, 0, Math.PI * 2);
+  c.fill();
+
+  // Subtle top rim stroke
+  roundRectPath(c, bx + 0.5, by + 0.5, bs - 1, bs * 0.94 - 1, rad);
+  c.strokeStyle = 'rgba(255,255,255,0.32)';
+  c.lineWidth = Math.max(1, size * 0.025);
+  c.stroke();
+
+  c.restore();
+}
+
+function renderHomeLogo() {
+  const lc = $('logoCanvas');
+  if (!lc) return;
+  const g = lc.getContext('2d');
+  const s = lc.width;
+  g.clearRect(0, 0, s, s);
+
+  // Radial starburst glow
+  const rg = g.createRadialGradient(s * 0.5, s * 0.5, 10, s * 0.5, s * 0.5, s * 0.48);
+  rg.addColorStop(0, 'rgba(255, 224, 125, 0.85)');
+  rg.addColorStop(0.35, 'rgba(255, 61, 139, 0.45)');
+  rg.addColorStop(0.72, 'rgba(92, 60, 255, 0.18)');
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, s, s);
+
+  // Draw crisp 3x3 explosive jewel cluster
+  const cell = s * 0.225;
+  const start = (s - cell * 3) / 2;
+  const layout = [
+    [0, 0, 3], [0, 1, 3], [0, 2, 4],
+    [1, 0, 0], [1, 1, 1], [1, 2, 4],
+    [2, 0, 0], [2, 1, 2], [2, 2, 2],
+  ];
+  for (const [r, c, col] of layout) {
+    const isCenter = r === 1 && c === 1;
+    drawJewelBlock(g, start + c * cell, start + r * cell, cell, col, 1, isCenter ? 1.12 : 0.96, isCenter);
+  }
+}
+
+// ============================================================
+// LAYOUT & RESIZE
+// ============================================================
+function updateLayout() {
+  DPR = Math.min(window.devicePixelRatio || 1, 3);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.round(W * DPR);
+  canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  const hudEl = gameHud;
+  const dockEl = boosterDock;
+  const topReserve = Math.max(142, (hudEl && !hudEl.classList.contains('hidden') ? hudEl.offsetHeight : 148) + 10);
+  const bottomDockH = Math.max(82, (dockEl && !dockEl.classList.contains('hidden') ? dockEl.offsetHeight : 88) + 6);
+  const maxTrayH = W >= 768 ? 185 : 146;
+  const trayReserve = Math.min(maxTrayH, Math.max(112, H * 0.145));
+
+  const availH = H - topReserve - trayReserve - bottomDockH - 26;
+  const availW = W - (W >= 768 ? 120 : 22);
+  boardPx = Math.floor(Math.min(availW, availH, W >= 768 ? 640 : 440));
+  cellPx = boardPx / BOARD_SIZE;
+  boardX = Math.floor((W - boardPx) / 2);
+  const blockH = boardPx + 18 + trayReserve;
+  const freeV = Math.max(0, (H - topReserve - bottomDockH) - blockH);
+  boardY = Math.floor(topReserve + freeV * 0.42);
+
+  trayY = boardY + boardPx + 18;
+  trayH = Math.floor(trayReserve);
+}
+
+// ============================================================
+// UI SYNC
+// ============================================================
+function updateUI() {
+  $('homeCoinsVal').textContent = save.coins.toLocaleString();
+  $('hudCoinsVal').textContent = save.coins.toLocaleString();
+  $('shopCoinsVal').textContent = save.coins.toLocaleString();
+  $('homeBestVal').textContent = save.bestScore.toLocaleString();
+  $('homeStreakVal').textContent = String(save.dailyStreak);
+
+  const today = getTodayDateStr();
+  const todayStars = save.dailyStarsByDate[today] || 0;
+  $('homeDailySub').textContent = todayStars > 0
+    ? `Today: ${todayStars}/3 Stars Earned`
+    : 'Earn 3 Stars & +150 Coins';
+
+  $('hudBestVal').textContent = (mode === 'daily'
+    ? Math.max(score, save.dailyBestByDate[today] || 0)
+    : Math.max(score, save.bestScore)).toLocaleString();
+  $('hudScoreVal').textContent = Math.round(displayScore).toLocaleString();
+
+  // Fever Bar
+  const feverFill = $('feverFill');
+  const feverLabel = $('feverLabel');
+  if (feverMovesLeft > 0) {
+    feverFill.style.width = `${Math.round((feverMovesLeft / 6) * 100)}%`;
+    feverLabel.textContent = `FEVER 2X ACTIVE (${feverMovesLeft} MOVES)`;
+    appEl.classList.add('fever-active');
+  } else {
+    feverFill.style.width = `${Math.round(feverGauge)}%`;
+    feverLabel.textContent = `FEVER CHARGE ${Math.round(feverGauge)}%`;
+    appEl.classList.remove('fever-active');
+  }
+
+  const streakPill = $('streakPill');
+  if (streak >= 2) {
+    streakPill.textContent = `STREAK x${Math.min(4, 1 + (streak - 1) * 0.5).toFixed(1).replace('.0', '')}`;
+    streakPill.classList.remove('hidden');
+  } else {
+    streakPill.classList.add('hidden');
+  }
+
+  // Daily progress bar
+  const dailyWrap = $('dailyProgressWrap');
+  const modeBadge = $('hudModeBadge');
+  if (mode === 'daily' && dailyMeta) {
+    dailyWrap.classList.remove('hidden');
+    modeBadge.classList.remove('hidden');
+    const maxStar = dailyMeta.starThresholds[2];
+    const pct = Math.min(100, Math.round((score / maxStar) * 100));
+    $('dailyFill').style.width = `${pct}%`;
+    const nextGoal = dailyMeta.starThresholds.find((t) => score < t);
+    $('dailyGoalText').textContent = nextGoal
+      ? `NEXT STAR: ${nextGoal.toLocaleString()}`
+      : 'ALL 3 STARS EARNED!';
+    [0, 1, 2].forEach((i) => {
+      $(`dStar${i + 1}`).classList.toggle('earned', score >= dailyMeta.starThresholds[i]);
+    });
+  } else {
+    dailyWrap.classList.add('hidden');
+    modeBadge.classList.add('hidden');
+  }
+
+  // Boosters
+  const map = [
+    { key: 'bomb', badge: 'bombCountBadge', cost: 'bombCostTag', btn: 'boosterBombBtn' },
+    { key: 'shuffle', badge: 'shuffleCountBadge', cost: 'shuffleCostTag', btn: 'boosterShuffleBtn' },
+    { key: 'zap', badge: 'zapCountBadge', cost: 'zapCostTag', btn: 'boosterZapBtn' },
+  ];
+  for (const item of map) {
+    const cnt = save.boosters[item.key] || 0;
+    const bEl = $(item.badge);
+    bEl.textContent = String(cnt);
+    bEl.classList.toggle('empty', cnt <= 0);
+    $(item.cost).textContent = cnt > 0 ? 'READY' : `${BOOSTER_COSTS[item.key]} COINS`;
+    $(item.btn).classList.toggle('armed', armedBooster === item.key);
+  }
+
+  const banner = $('boosterBanner');
+  if (armedBooster === 'bomb') {
+    $('boosterBannerText').textContent = 'Tap any cell on the board to detonate 3x3 Prism Bomb!';
+    banner.classList.remove('hidden');
+  } else if (armedBooster === 'zap') {
+    $('boosterBannerText').textContent = 'Tap any jewel on the board to zap ALL tiles of that color!';
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+
+  // Settings toggles
+  const sBtn = $('toggleSoundBtn');
+  sBtn.classList.toggle('on', save.sound);
+  sBtn.textContent = save.sound ? 'ON' : 'OFF';
+  sBtn.setAttribute('aria-checked', String(save.sound));
+
+  const hBtn = $('toggleHapticsBtn');
+  hBtn.classList.toggle('on', save.haptics);
+  hBtn.textContent = save.haptics ? 'ON' : 'OFF';
+  hBtn.setAttribute('aria-checked', String(save.haptics));
+  $('settingsRestartBtn').classList.toggle('hidden', view !== 'play');
+}
+
+function renderShopItems() {
+  const list = $('shopItemsList');
+  list.innerHTML = '';
+  for (const item of storeProducts) {
+    const isStarter = item.id.endsWith('.starter_pack');
+    const isRemoveAds = item.id.endsWith('.remove_ads');
+    const owned = (isStarter && save.starterPackOwned) || (isRemoveAds && save.removeAds);
+    const featured = isStarter || item.badge === 'MOST POPULAR';
+
+    const row = document.createElement('div');
+    row.className = 'shop-item' + (featured ? ' featured' : '');
+    const icoKey = item.icon || (isRemoveAds ? 'shield' : (isStarter ? 'starterPack' : 'coin'));
+
+    row.innerHTML = `
+      <div class="shop-item-left">
+        <div class="shop-item-ico"><span class="ico">${ICONS[icoKey]}</span></div>
+        <div class="shop-item-info">
+          ${item.badge ? `<span class="shop-item-badge">${item.badge}</span>` : ''}
+          <span class="shop-item-title">${item.title}</span>
+          <span class="shop-item-sub">${item.subtitle}</span>
+        </div>
+      </div>
+      <button class="shop-buy-btn ${owned ? 'owned' : ''}" data-product-id="${item.id}" ${owned ? 'disabled' : ''}>
+        ${owned ? 'OWNED' : item.displayPrice}
+      </button>
+    `;
+    list.appendChild(row);
+  }
+
+  list.querySelectorAll('.shop-buy-btn:not(.owned)').forEach((btn) => {
+    btn.addEventListener('click', () => handlePurchase(btn.getAttribute('data-product-id')));
+  });
+}
+
+async function handlePurchase(productId) {
+  sfxClick();
+  const res = await purchaseProduct(productId);
+  if (res.status === 'purchased' && res.grant) {
+    if (res.grant.coins) save.coins += res.grant.coins;
+    if (res.grant.bomb) save.boosters.bomb += res.grant.bomb;
+    if (res.grant.zap) save.boosters.zap += res.grant.zap;
+    if (res.grant.shuffle) save.boosters.shuffle += res.grant.shuffle;
+    if (res.grant.starterPack) save.starterPackOwned = true;
+    if (res.grant.removeAds) {
+      save.removeAds = true;
+      setRemoveAdsOwned(true);
+    }
+    persistSave();
+    sfxCoin();
+    renderShopItems();
+    updateUI();
+    showToast('Purchase unlocked! Thank you!');
+  } else if (res.status === 'cancelled') {
+    showToast('Purchase cancelled');
+  } else if (res.status === 'error') {
+    showToast(res.message || 'Purchase unavailable');
+  }
+}
+
+async function handleRestore() {
+  sfxClick();
+  const res = await restoreStorePurchases();
+  if (!res.ok) {
+    showToast(res.message || 'Could not restore purchases');
+    return;
+  }
+  const set = new Set(res.entitlements || []);
+  let restoredAny = false;
+  if (set.has('com.riverdevelopment.sparkpop.remove_ads')) {
+    save.removeAds = true;
+    setRemoveAdsOwned(true);
+    restoredAny = true;
+  }
+  if (set.has('com.riverdevelopment.sparkpop.starter_pack')) {
+    save.starterPackOwned = true;
+    restoredAny = true;
+  }
+  persistSave();
+  renderShopItems();
+  updateUI();
+  showToast(restoredAny ? 'Purchases restored!' : 'No previous non-consumable purchases found');
+}
+
+// ============================================================
+// GAME LIFECYCLE
+// ============================================================
+function startRun(newMode = 'classic') {
+  sfxClick();
+  mode = newMode;
+  view = 'play';
+  score = 0;
+  displayScore = 0;
+  streak = 0;
+  feverGauge = 0;
+  feverMovesLeft = 0;
+  revivedThisRun = false;
+  runCoinsEarned = 0;
+  runOver = false;
+  armedBooster = null;
+  drag = null;
+  particles = [];
+  beams = [];
+  shockwaves = [];
+  chainArcs = [];
+  popups = [];
+
+  if (mode === 'daily') {
+    dailyMeta = createDailyChallenge(getTodayDateStr());
+    board = dailyMeta.board.map((r) => r.slice());
+    dailyRng = mulberry32(dailyMeta.seed ^ 0x9E3779B9);
+    tray = dealFairTray(board, dailyRng, 0).tray;
+  } else {
+    dailyMeta = null;
+    dailyRng = null;
+    board = createEmptyBoard();
+    tray = dealFairTray(board, Math.random, 0).tray;
+  }
+
+  homeScreen.classList.add('hidden');
+  gameOverModal.classList.add('hidden');
+  gameHud.classList.remove('hidden');
+  boosterDock.classList.remove('hidden');
+  updateUI();
+  updateLayout();
+}
+
+function goHome() {
+  sfxClick();
+  view = 'home';
+  armedBooster = null;
+  drag = null;
+  appEl.classList.remove('fever-active');
+  gameHud.classList.add('hidden');
+  boosterDock.classList.add('hidden');
+  gameOverModal.classList.add('hidden');
+  homeScreen.classList.remove('hidden');
+  updateUI();
+  renderHomeLogo();
+}
+
+function dealNextTrayIfEmpty() {
+  if (tray.every((p) => p === null)) {
+    const rng = mode === 'daily' && dailyRng ? dailyRng : Math.random;
+    tray = dealFairTray(board, rng, score).tray;
+  }
+}
+
+function checkRunEnd() {
+  if (runOver) return;
+  if (!hasAnyMove(board, tray)) {
+    triggerGameOver();
+  }
+}
+
+function triggerGameOver() {
+  runOver = true;
+  armedBooster = null;
+  sfxGameOver();
+
+  const completionBonus = Math.min(40, Math.max(10, Math.floor(score / 180) * 5));
+  runCoinsEarned += completionBonus;
+  save.coins += completionBonus;
+
+  let starsEarned = 0;
+  const today = getTodayDateStr();
+  if (mode === 'classic') {
+    if (score > save.bestScore) save.bestScore = score;
+  } else if (dailyMeta) {
+    starsEarned = dailyMeta.starThresholds.filter((t) => score >= t).length;
+    const prevBest = save.dailyBestByDate[today] || 0;
+    if (score > prevBest) save.dailyBestByDate[today] = score;
+    const prevStars = save.dailyStarsByDate[today] || 0;
+    if (starsEarned > prevStars) {
+      const starBonus = (starsEarned - prevStars) * 50;
+      save.coins += starBonus;
+      runCoinsEarned += starBonus;
+      save.dailyStarsByDate[today] = starsEarned;
+    }
+    if (starsEarned >= 1 && save.lastDailyDate !== today) {
+      save.dailyStreak += 1;
+      save.lastDailyDate = today;
+    }
+  }
+  persistSave();
+
+  const goBadge = $('goBadge');
+  const goTitle = $('goTitle');
+  const goStarsRow = $('goStarsRow');
+
+  if (mode === 'daily' && starsEarned >= 1) {
+    goBadge.textContent = `DAILY CHALLENGE ${starsEarned}/3 STARS`;
+    goBadge.classList.add('victory');
+    goTitle.textContent = starsEarned === 3 ? 'PERFECT BLAST!' : 'DAILY CLEARED!';
+    goStarsRow.classList.remove('hidden');
+    [0, 1, 2].forEach((i) => $(`goStar${i + 1}`).classList.toggle('earned', i < starsEarned));
+  } else {
+    goBadge.textContent = 'NO MOVES LEFT';
+    goBadge.classList.remove('victory');
+    goTitle.textContent = 'RUN COMPLETE';
+    goStarsRow.classList.add('hidden');
+  }
+
+  $('goScoreVal').textContent = score.toLocaleString();
+  $('goBestVal').textContent = (mode === 'daily'
+    ? (save.dailyBestByDate[today] || score)
+    : save.bestScore).toLocaleString();
+  $('goCoinsEarned').textContent = `+${runCoinsEarned} Coins Earned`;
+
+  const canRevive = !revivedThisRun;
+  $('goReviveGroup').classList.toggle('hidden', !canRevive);
+  $('reviveAdBtn').classList.toggle('hidden', !isRewardedAvailable());
+  const dblBtn = $('doubleCoinsAdBtn');
+  if (dblBtn) {
+    dblBtn.classList.toggle('hidden', !isRewardedAvailable() || runCoinsEarned <= 0);
+    dblBtn.disabled = false;
+    dblBtn.style.opacity = '1';
+  }
+  $('reviveCoinBtn').disabled = save.coins < BOOSTER_COSTS.revive;
+  $('reviveCoinBtn').style.opacity = save.coins < BOOSTER_COSTS.revive ? '0.5' : '1';
+
+  gameOverModal.classList.remove('hidden');
+  updateUI();
+  maybeShowInterstitialOnRunEnd();
+}
+
+function performRevive() {
+  revivedThisRun = true;
+  runOver = false;
+  const { board: nextB, snapshots } = applyReviveBlast(board);
+  board = nextB;
+  spawnClearVFX(snapshots, true);
+  addPopup(boardX + boardPx / 2, boardY + boardPx / 2, 'BLAST REVIVE!', '#35F2A7', 30);
+  sfxBomb();
+  triggerShake(12, 0.35);
+
+  const rng = mode === 'daily' && dailyRng ? dailyRng : Math.random;
+  tray = dealFairTray(board, rng, score).tray;
+  gameOverModal.classList.add('hidden');
+  updateUI();
+}
+
+// ============================================================
+// BOOSTERS
+// ============================================================
+function tryActivateBooster(key) {
+  if (view !== 'play' || runOver) return;
+  sfxClick();
+
+  if (armedBooster === key) {
+    armedBooster = null;
+    updateUI();
+    return;
+  }
+
+  const hasFree = (save.boosters[key] || 0) > 0;
+  if (!hasFree && save.coins < BOOSTER_COSTS[key]) {
+    showToast('Need more Coins! Visit Prism Shop');
+    openModal('shopModal');
+    return;
+  }
+
+  if (key === 'shuffle') {
+    if (hasFree) save.boosters.shuffle -= 1;
+    else save.coins -= BOOSTER_COSTS.shuffle;
+    persistSave();
+    const rng = mode === 'daily' && dailyRng ? dailyRng : Math.random;
+    tray = dealFairTray(board, rng, score).tray;
+    addPopup(W / 2, trayY + 20, 'FRESH TRAY!', '#60EFFF', 24);
+    sfxPickup();
+    updateUI();
+    return;
+  }
+
+  armedBooster = key;
+  updateUI();
+}
+
+function useArmedBoosterAt(r, c) {
+  if (!armedBooster) return;
+  const key = armedBooster;
+  const hasFree = (save.boosters[key] || 0) > 0;
+
+  if (key === 'bomb') {
+    const res = applyPrismBomb(board, r, c);
+    board = res.board;
+    if (hasFree) save.boosters.bomb -= 1;
+    else save.coins -= BOOSTER_COSTS.bomb;
+    score += res.points;
+    save.coins += res.coinsEarned;
+    runCoinsEarned += res.coinsEarned;
+    if (mode === 'classic' && score > save.bestScore) save.bestScore = score;
+    persistSave();
+
+    const cx = boardX + (c + 0.5) * cellPx;
+    const cy = boardY + (r + 0.5) * cellPx;
+    shockwaves.push({ x: cx, y: cy, r: cellPx * 0.4, maxR: cellPx * 3.1, t: 0, color: '#FF4D94' });
+    spawnClearVFX(res.snapshots, true);
+    addPopup(cx, cy - 18, res.chainCount > 0 ? `PRISM BOOM + CHAIN!` : 'PRISM BOOM!', '#FFE066', 26);
+    sfxBomb();
+    triggerShake(13, 0.35);
+    armedBooster = null;
+    updateUI();
+    return;
+  }
+
+  if (key === 'zap') {
+    const targetColor = board[r][c];
+    if (targetColor === -1) {
+      sfxInvalid();
+      showToast('Tap a colored jewel to zap its color!');
+      return;
+    }
+    const res = applyColorZap(board, targetColor);
+    board = res.board;
+    if (hasFree) save.boosters.zap -= 1;
+    else save.coins -= BOOSTER_COSTS.zap;
+    score += res.points;
+    save.coins += res.coinsEarned;
+    runCoinsEarned += res.coinsEarned;
+    if (mode === 'classic' && score > save.bestScore) save.bestScore = score;
+    persistSave();
+
+    spawnClearVFX(res.snapshots, true);
+    const pal = COLORS[targetColor];
+    addPopup(boardX + boardPx / 2, boardY + boardPx / 2, `${pal.name.toUpperCase()} ZAP!`, pal.light, 28);
+    sfxSparkChain();
+    triggerShake(10, 0.28);
+    armedBooster = null;
+    updateUI();
+  }
+}
+
+// ============================================================
+// VFX & PARTICLES
+// ============================================================
+function triggerShake(amp, dur) {
+  shakeAmp = Math.max(shakeAmp, amp);
+  shakeTime = Math.max(shakeTime, dur);
+}
+
+function addPopup(x, y, text, color = '#FFFFFF', size = 24) {
+  popups.push({ x, y, text, color, size, t: 0, dur: 1.05 });
+}
+
+function spawnClearVFX(snapshots, intense = false) {
+  const countPerTile = intense ? 11 : 8;
+  for (const snap of snapshots) {
+    const cx = boardX + (snap.c + 0.5) * cellPx;
+    const cy = boardY + (snap.r + 0.5) * cellPx;
+    const pal = COLORS[snap.color % COLORS.length];
+    for (let i = 0; i < countPerTile; i++) {
+      const ang = (Math.PI * 2 * i) / countPerTile + (Math.random() - 0.5) * 0.6;
+      const spd = (110 + Math.random() * 240) * (intense ? 1.25 : 1);
+      particles.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 45,
+        size: 4 + Math.random() * 6,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 12,
+        color: i % 3 === 0 ? pal.light : pal.hex,
+        t: 0,
+        dur: 0.45 + Math.random() * 0.35,
+      });
+    }
+    if (snap.kind === 'chain') {
+      chainArcs.push({ x: cx, y: cy, color: pal.light, t: 0, dur: 0.45 });
+    }
+  }
+}
+
+// ============================================================
+// TRAY GEOMETRY & POINTER DRAG-AND-DROP
+// ============================================================
+function getTraySlotRect(slotIdx) {
+  const pad = Math.max(12, (W - Math.min(W - 24, boardPx + 24)) / 2);
+  const totalW = W - pad * 2;
+  const slotW = totalW / 3;
+  return {
+    x: pad + slotIdx * slotW,
+    y: trayY,
+    w: slotW,
+    h: trayH,
+    cx: pad + (slotIdx + 0.5) * slotW,
+    cy: trayY + trayH * 0.5,
+  };
+}
+
+function getTrayPieceScale(shape) {
+  const { rows, cols } = getShapeBounds(shape);
+  const slotW = Math.min(130, (W - 32) / 3 - 14);
+  const maxCellW = slotW / Math.max(cols, 3.2);
+  const maxCellH = (trayH - 18) / Math.max(rows, 3.2);
+  return Math.min(cellPx * 0.62, maxCellW, maxCellH);
+}
+
+function hitTestTray(px, py) {
+  for (let i = 0; i < 3; i++) {
+    if (!tray[i]) continue;
+    const rect = getTraySlotRect(i);
+    if (px >= rect.x && px <= rect.x + rect.w && py >= rect.y - 16 && py <= rect.y + rect.h + 16) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function computeDragSnap(piece, px, py, isTouch) {
+  const liftY = isTouch ? Math.max(68, cellPx * 1.65) : 0;
+  const { rows, cols } = getShapeBounds(piece.shape);
+  const pieceW = cols * cellPx;
+  const pieceH = rows * cellPx;
+  const topLeftX = px - pieceW / 2;
+  const topLeftY = py - liftY - pieceH / 2;
+
+  const targetC = Math.round((topLeftX - boardX) / cellPx);
+  const targetR = Math.round((topLeftY - boardY) / cellPx);
+
+  const valid = canPlace(board, piece.shape, targetR, targetC);
+  const preview = valid ? previewPlacement(board, piece.shape, targetR, targetC, piece.color) : null;
+  return { topLeftX, topLeftY, targetR, targetC, valid, preview };
+}
+
+function onPointerDown(e) {
+  if (view !== 'play' || runOver) return;
+  const rect = canvas.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const py = e.clientY - rect.top;
+
+  // Booster board tap
+  if (armedBooster) {
+    if (px >= boardX && px < boardX + boardPx && py >= boardY && py < boardY + boardPx) {
+      const c = Math.floor((px - boardX) / cellPx);
+      const r = Math.floor((py - boardY) / cellPx);
+      useArmedBoosterAt(r, c);
+      return;
+    }
+  }
+
+  const slotIdx = hitTestTray(px, py);
+  if (slotIdx === -1) return;
+  const piece = tray[slotIdx];
+  if (!piece) return;
+
+  const isTouch = e.pointerType === 'touch';
+  const snap = computeDragSnap(piece, px, py, isTouch);
+  drag = { slotIdx, piece, pointerX: px, pointerY: py, isTouch, ...snap };
+  sfxPickup();
+  canvas.setPointerCapture?.(e.pointerId);
+}
+
+function onPointerMove(e) {
+  if (!drag) return;
+  const rect = canvas.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const py = e.clientY - rect.top;
+  const snap = computeDragSnap(drag.piece, px, py, drag.isTouch);
+  drag = { ...drag, pointerX: px, pointerY: py, ...snap };
+}
+
+function commitPiecePlacement(slotIdx, r, c) {
+  const piece = tray[slotIdx];
+  if (!piece) return false;
+  const res = resolveMove({ board, streak, feverGauge, feverMovesLeft }, piece, r, c);
+  if (!res.ok) return false;
+
+  board = res.board;
+  tray[slotIdx] = null;
+  score += res.points;
+  streak = res.streak;
+  feverGauge = res.feverGauge;
+  feverMovesLeft = res.feverMovesLeft;
+
+  for (const [dr, dc] of piece.shape.cells) {
+    cellPopAnims.push({ r: r + dr, c: c + dc, t: 0 });
+  }
+
+  if (res.coinsEarned > 0) {
+    save.coins += res.coinsEarned;
+    runCoinsEarned += res.coinsEarned;
+  }
+  if (res.freeBombGranted) {
+    save.boosters.bomb += 1;
+  }
+  if (mode === 'classic' && score > save.bestScore) {
+    save.bestScore = score;
+  }
+  persistSave();
+
+  sfxDrop();
+
+  const centerX = boardX + (c + 1) * cellPx;
+  const centerY = boardY + (r + 0.5) * cellPx;
+
+  if (res.clears.totalLines > 0) {
+    for (const rr of res.clears.clearedRows) {
+      beams.push({ kind: 'row', idx: rr, t: 0, dur: 0.36, color: feverMovesLeft > 0 ? '#FFD147' : '#60EFFF' });
+    }
+    for (const cc of res.clears.clearedCols) {
+      beams.push({ kind: 'col', idx: cc, t: 0, dur: 0.36, color: feverMovesLeft > 0 ? '#FFD147' : '#60EFFF' });
+    }
+    spawnClearVFX(res.clearedSnapshots, res.clears.chainCells.length > 0 || feverMovesLeft > 0);
+    sfxClear(res.clears.totalLines, streak);
+    triggerShake(res.clears.totalLines >= 2 || res.clears.chainCells.length > 0 ? 10 : 5, 0.25);
+
+    const label = res.clears.allClear
+      ? 'ALL CLEAR!'
+      : res.clears.totalLines >= 4 ? 'QUAD BLAST!'
+      : res.clears.totalLines === 3 ? 'TRIPLE BLAST!'
+      : res.clears.totalLines === 2 ? 'DOUBLE BLAST!'
+      : streak >= 2 ? 'COMBO x' + streak + '!'
+      : '+' + res.points;
+    addPopup(boardX + boardPx / 2, Math.max(boardY + 40, centerY - 12), label, '#FFE47A', 28);
+
+    if (res.clears.chainCells.length > 0) {
+      sfxSparkChain();
+      addPopup(boardX + boardPx / 2, boardY + boardPx * 0.42, 'SPARK CHAIN +' + res.clears.chainCells.length + '!', '#60EFFF', 26);
+    }
+
+    if (res.feverTriggered) {
+      sfxFever();
+      triggerShake(14, 0.42);
+      shockwaves.push({
+        x: boardX + boardPx / 2,
+        y: boardY + boardPx / 2,
+        r: 20,
+        maxR: boardPx * 0.72,
+        t: 0,
+        color: '#FFD147',
+      });
+      addPopup(boardX + boardPx / 2, boardY + boardPx * 0.28, 'FEVER 2X + FREE BOMB!', '#FF6AD5', 26);
+    }
+  }
+
+  dealNextTrayIfEmpty();
+  updateUI();
+  checkRunEnd();
+  return true;
+}
+
+function onPointerUp() {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (d.valid) {
+    commitPiecePlacement(d.slotIdx, d.targetR, d.targetC);
+  } else {
+    sfxInvalid();
+  }
+}
+
+let lastTs = 0;
+
+function drawFrame(ts) {
+  const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016);
+  lastTs = ts;
+
+  if (displayScore < score) {
+    displayScore = Math.min(score, displayScore + Math.max(12, (score - displayScore) * dt * 12));
+    $('hudScoreVal').textContent = Math.round(displayScore).toLocaleString();
+  }
+
+  ctx.clearRect(0, 0, W, H);
+
+  for (const m of motes) {
+    m.y += m.vy * dt;
+    if (m.y < -0.04) { m.y = 1.04; m.x = Math.random(); }
+    const pulse = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(ts * 0.0022 + m.phase));
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = m.hue;
+    ctx.shadowColor = m.hue;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(m.x * W, m.y * H, m.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (view !== 'play') {
+    requestAnimationFrame(drawFrame);
+    return;
+  }
+
+  let sx = 0, sy = 0;
+  if (shakeTime > 0) {
+    shakeTime = Math.max(0, shakeTime - dt);
+    const k = shakeTime * 3;
+    sx = (Math.random() - 0.5) * shakeAmp * Math.min(1, k);
+    sy = (Math.random() - 0.5) * shakeAmp * Math.min(1, k);
+  }
+
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  const framePad = 10;
+  ctx.save();
+  roundRectPath(ctx, boardX - framePad, boardY - framePad, boardPx + framePad * 2, boardPx + framePad * 2, 24);
+  const frameGrad = ctx.createLinearGradient(boardX, boardY - framePad, boardX, boardY + boardPx + framePad);
+  frameGrad.addColorStop(0, feverMovesLeft > 0 ? '#3E1568' : '#241C5C');
+  frameGrad.addColorStop(1, '#0F0B2B');
+  ctx.fillStyle = frameGrad;
+  ctx.shadowColor = feverMovesLeft > 0 ? 'rgba(255, 61, 139, 0.65)' : 'rgba(68, 128, 255, 0.42)';
+  ctx.shadowBlur = feverMovesLeft > 0 ? 34 : 24;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.lineWidth = feverMovesLeft > 0 ? 3 : 2;
+  ctx.strokeStyle = feverMovesLeft > 0 ? '#FFD147' : 'rgba(140, 178, 255, 0.42)';
+  ctx.stroke();
+  ctx.restore();
+
+  roundRectPath(ctx, boardX - 3, boardY - 3, boardPx + 6, boardPx + 6, 17);
+  ctx.fillStyle = '#09071C';
+  ctx.fill();
+
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      const wx = boardX + c * cellPx + 2.5;
+      const wy = boardY + r * cellPx + 2.5;
+      const ws = cellPx - 5;
+      roundRectPath(ctx, wx, wy, ws, ws, Math.max(5, cellPx * 0.18));
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#141136' : '#110E2E';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120, 148, 255, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
+  const clearRowSet = new Set(drag?.preview?.clearedRows || []);
+  const clearColSet = new Set(drag?.preview?.clearedCols || []);
+  const chainPreviewSet = new Set((drag?.preview?.chainCells || []).map(([r, c]) => r * BOARD_SIZE + c));
+
+  if (clearRowSet.size > 0 || clearColSet.size > 0) {
+    ctx.save();
+    for (const r of clearRowSet) {
+      ctx.fillStyle = 'rgba(96, 239, 255, 0.22)';
+      ctx.fillRect(boardX, boardY + r * cellPx, boardPx, cellPx);
+    }
+    for (const c of clearColSet) {
+      ctx.fillStyle = 'rgba(96, 239, 255, 0.22)';
+      ctx.fillRect(boardX + c * cellPx, boardY, cellPx, boardPx);
+    }
+    ctx.restore();
+  }
+
+  cellPopAnims = cellPopAnims.filter((a) => { a.t += dt * 5.5; return a.t < 1; });
+  const popMap = new Map(cellPopAnims.map((a) => [a.r * BOARD_SIZE + a.c, a.t]));
+
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      const col = board[r][c];
+      if (col === -1) continue;
+      const key = r * BOARD_SIZE + c;
+      const animT = popMap.get(key);
+      const scale = animT !== undefined ? 0.72 + 0.28 * Math.sin(animT * Math.PI * 0.65) + 0.08 * Math.sin(animT * Math.PI) : 1;
+      const willClear = clearRowSet.has(r) || clearColSet.has(c) || chainPreviewSet.has(key);
+      drawJewelBlock(ctx, boardX + c * cellPx, boardY + r * cellPx, cellPx, col, 1, scale, willClear);
+
+      if (chainPreviewSet.has(key)) {
+        ctx.save();
+        ctx.strokeStyle = '#FFE46B';
+        ctx.lineWidth = 2.5;
+        roundRectPath(ctx, boardX + c * cellPx + 3, boardY + r * cellPx + 3, cellPx - 6, cellPx - 6, 8);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  if (drag && drag.valid) {
+    for (const [dr, dc] of drag.piece.shape.cells) {
+      const r = drag.targetR + dr;
+      const c = drag.targetC + dc;
+      drawJewelBlock(ctx, boardX + c * cellPx, boardY + r * cellPx, cellPx, drag.piece.color, 0.48, 0.96, true);
+    }
+  }
+
+  beams = beams.filter((b) => { b.t += dt; return b.t < b.dur; });
+  for (const b of beams) {
+    const p = b.t / b.dur;
+    const alpha = Math.sin(p * Math.PI);
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.fillStyle = b.color;
+    ctx.shadowColor = b.color;
+    ctx.shadowBlur = 24;
+    if (b.kind === 'row') {
+      const h = cellPx * (1 - p * 0.5);
+      ctx.fillRect(boardX, boardY + (b.idx + 0.5) * cellPx - h / 2, boardPx, h);
+    } else {
+      const w = cellPx * (1 - p * 0.5);
+      ctx.fillRect(boardX + (b.idx + 0.5) * cellPx - w / 2, boardY, w, boardPx);
+    }
+    ctx.restore();
+  }
+
+  shockwaves = shockwaves.filter((s) => { s.t += dt * 2.2; return s.t < 1; });
+  for (const s of shockwaves) {
+    const rad = s.r + (s.maxR - s.r) * (1 - Math.pow(1 - s.t, 3));
+    ctx.save();
+    ctx.globalAlpha = (1 - s.t) * 0.9;
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 6 * (1 - s.t) + 1;
+    ctx.shadowColor = s.color;
+    ctx.shadowBlur = 20;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  chainArcs = chainArcs.filter((a) => { a.t += dt; return a.t < a.dur; });
+  for (const a of chainArcs) {
+    const p = a.t / a.dur;
+    ctx.save();
+    ctx.globalAlpha = 1 - p;
+    ctx.strokeStyle = a.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, cellPx * (0.35 + p * 0.65), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (let i = 0; i < 3; i++) {
+    const rect = getTraySlotRect(i);
+    roundRectPath(ctx, rect.x + 4, rect.y + 4, rect.w - 8, rect.h - 8, 18);
+    ctx.fillStyle = 'rgba(18, 14, 48, 0.62)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(140, 175, 255, 0.18)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const piece = tray[i];
+    if (!piece || (drag && drag.slotIdx === i)) continue;
+    const { rows, cols } = getShapeBounds(piece.shape);
+    const pCell = getTrayPieceScale(piece.shape);
+    const startX = rect.cx - (cols * pCell) / 2;
+    const startY = rect.cy - (rows * pCell) / 2;
+    for (const [dr, dc] of piece.shape.cells) {
+      drawJewelBlock(ctx, startX + dc * pCell, startY + dr * pCell, pCell, piece.color, 1, 1, false);
+    }
+  }
+
+  if (drag) {
+    for (const [dr, dc] of drag.piece.shape.cells) {
+      drawJewelBlock(ctx, drag.topLeftX + dc * cellPx, drag.topLeftY + dr * cellPx, cellPx, drag.piece.color, 0.96, 1.06, true);
+    }
+  }
+
+  particles = particles.filter((p) => { p.t += dt; return p.t < p.dur; });
+  for (const p of particles) {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 420 * dt;
+    p.rot += p.vrot * dt;
+    const alpha = 1 - p.t / p.dur;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 8;
+    ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+    ctx.restore();
+  }
+
+  popups = popups.filter((p) => { p.t += dt; return p.t < p.dur; });
+  for (const p of popups) {
+    const k = p.t / p.dur;
+    const scale = k < 0.18 ? 0.6 + (k / 0.18) * 0.52 : 1.12 - (k - 0.18) * 0.12;
+    const alpha = k < 0.72 ? 1 : 1 - (k - 0.72) / 0.28;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.translate(p.x, p.y - k * 48);
+    ctx.scale(scale, scale);
+    ctx.font = '700 ' + p.size + 'px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(10, 6, 30, 0.92)';
+    ctx.strokeText(p.text, 0, 0);
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 14;
+    ctx.fillText(p.text, 0, 0);
+    ctx.restore();
+  }
+
+  ctx.restore();
+  requestAnimationFrame(drawFrame);
+}
+
+function openModal(id) {
+  sfxClick();
+  if (id === 'shopModal') renderShopItems();
+  $(id).classList.remove('hidden');
+  updateUI();
+}
+function closeModal(id) {
+  sfxClick();
+  $(id).classList.add('hidden');
+}
+
+function bindEvents() {
+  $('playClassicBtn').addEventListener('click', () => startRun('classic'));
+  $('playDailyBtn').addEventListener('click', () => startRun('daily'));
+  $('hudHomeBtn').addEventListener('click', goHome);
+  $('goHomeBtn').addEventListener('click', goHome);
+  $('goPlayAgainBtn').addEventListener('click', () => startRun(mode));
+
+  $('homeShopBtn').addEventListener('click', () => openModal('shopModal'));
+  $('homeCoinsBtn').addEventListener('click', () => openModal('shopModal'));
+  $('hudCoinsBtn').addEventListener('click', () => openModal('shopModal'));
+  $('homeSettingsBtn').addEventListener('click', () => openModal('settingsModal'));
+  $('hudSettingsBtn').addEventListener('click', () => openModal('settingsModal'));
+
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close')));
+  });
+
+  $('shopRestoreBtn').addEventListener('click', handleRestore);
+  $('settingsRestoreBtn').addEventListener('click', handleRestore);
+  $('settingsRestartBtn').addEventListener('click', () => {
+    closeModal('settingsModal');
+    startRun(mode);
+  });
+
+  $('toggleSoundBtn').addEventListener('click', () => {
+    save.sound = !save.sound;
+    setSoundEnabled(save.sound);
+    persistSave();
+    sfxClick();
+    updateUI();
+  });
+  $('toggleHapticsBtn').addEventListener('click', () => {
+    save.haptics = !save.haptics;
+    setHapticsEnabled(save.haptics);
+    persistSave();
+    sfxClick();
+    updateUI();
+  });
+
+  $('boosterBombBtn').addEventListener('click', () => tryActivateBooster('bomb'));
+  $('boosterShuffleBtn').addEventListener('click', () => tryActivateBooster('shuffle'));
+  $('boosterZapBtn').addEventListener('click', () => tryActivateBooster('zap'));
+  $('cancelBoosterBtn').addEventListener('click', () => {
+    armedBooster = null;
+    updateUI();
+  });
+
+  $('doubleCoinsAdBtn')?.addEventListener('click', async () => {
+    sfxClick();
+    const res = await showRewardedAd();
+    if (res.rewarded) {
+      save.coins += runCoinsEarned;
+      persistSave();
+      sfxCoin();
+      $('goCoinsEarned').textContent = '+' + (runCoinsEarned * 2) + ' Coins Earned (2X!)';
+      $('doubleCoinsAdBtn').classList.add('hidden');
+      updateUI();
+      showToast('+' + runCoinsEarned + ' Bonus Coins!');
+    } else {
+      showToast('Ad not ready yet');
+    }
+  });
+
+  $('reviveAdBtn').addEventListener('click', async () => {
+    sfxClick();
+    const res = await showRewardedAd();
+    if (res.rewarded) performRevive();
+    else showToast('Ad not ready yet — try again or use Coins');
+  });
+
+  $('reviveCoinBtn').addEventListener('click', () => {
+    if (save.coins < BOOSTER_COSTS.revive) {
+      openModal('shopModal');
+      return;
+    }
+    save.coins -= BOOSTER_COSTS.revive;
+    persistSave();
+    performRevive();
+  });
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+  window.addEventListener('resize', updateLayout);
+}
+
+window.__SPARK_QA__ = {
+  getState: () => ({ view, mode, score, streak, feverGauge, feverMovesLeft, coins: save.coins, boosters: save.boosters, removeAds: save.removeAds, starterPackOwned: save.starterPackOwned, trayCount: tray.filter(Boolean).length }),
+  getBoardMetrics: () => ({ boardX, boardY, boardPx, cellPx, trayY, trayH }),
+  getTraySlotCenter: (i) => getTraySlotRect(i),
+  stageShowcaseBoard: () => {
+    startRun('classic');
+    const demo = [
+      [3, 3, -1, 4, 4, -1, 1, 1],
+      [3, -1, -1, 4, 0, 0, 1, -1],
+      [-1, 2, 2, -1, 0, 5, 5, -1],
+      [0, 0, 2, 2, -1, 5, 3, 3],
+      [-1, 1, 1, -1, 4, 4, 3, -1],
+      [2, 2, -1, 0, 0, 0, -1, 5],
+      [-1, -1, 3, 3, 1, 1, -1, 5],
+      [4, 4, 3, -1, -1, 2, 2, -1],
+    ];
+    board = demo.map((r) => r.slice());
+    score = 4820;
+    displayScore = 4820;
+    save.bestScore = Math.max(save.bestScore, 6450);
+    streak = 3;
+    feverGauge = 78;
+    feverMovesLeft = 0;
+    updateUI();
+  },
+  stageFeverComboShowcase: () => {
+    window.__SPARK_QA__.stageShowcaseBoard();
+    feverGauge = 100;
+    feverMovesLeft = 5;
+    streak = 4;
+    score = 7340;
+    displayScore = 7340;
+    beams.push({ kind: 'row', idx: 3, t: 0.14, dur: 0.36, color: '#FFD147' });
+    beams.push({ kind: 'col', idx: 4, t: 0.14, dur: 0.36, color: '#60EFFF' });
+    shockwaves.push({ x: boardX + 4.5 * cellPx, y: boardY + 3.5 * cellPx, r: 24, maxR: boardPx * 0.52, t: 0.35, color: '#FF4D94' });
+    spawnClearVFX([
+      { r: 3, c: 2, color: 2, kind: 'line' },
+      { r: 3, c: 3, color: 2, kind: 'line' },
+      { r: 3, c: 4, color: 0, kind: 'chain' },
+      { r: 3, c: 5, color: 5, kind: 'line' },
+      { r: 2, c: 4, color: 0, kind: 'chain' },
+    ], true);
+    addPopup(boardX + boardPx / 2, boardY + boardPx * 0.36, 'SPARK CHAIN x5!', '#60EFFF', 28);
+    addPopup(boardX + boardPx / 2, boardY + boardPx * 0.52, 'FEVER 2X ACTIVE!', '#FFE066', 26);
+    updateUI();
+  },
+  triggerGameOverForQA: () => {
+    score = 3940;
+    displayScore = 3940;
+    triggerGameOver();
+  },
+  placeFirstValidMove: () => {
+    for (let i = 0; i < 3; i++) {
+      const p = tray[i];
+      if (!p) continue;
+      for (let r = 0; r < BOARD_SIZE; r++) {
+        for (let c = 0; c < BOARD_SIZE; c++) {
+          if (canPlace(board, p.shape, r, c)) {
+            return commitPiecePlacement(i, r, c);
+          }
+        }
+      }
+    }
+    return false;
+  },
+};
+
+async function init() {
+  hydrateIcons();
+  setSoundEnabled(save.sound);
+  setHapticsEnabled(save.haptics);
+  setRemoveAdsOwned(save.removeAds);
+  bindEvents();
+  updateLayout();
+  renderHomeLogo();
+  updateUI();
+
+  initAds();
+  subscribeTransactionUpdates((productId) => {
+    if (productId === 'com.riverdevelopment.sparkpop.remove_ads') {
+      save.removeAds = true;
+      setRemoveAdsOwned(true);
+      persistSave();
+      updateUI();
+    } else if (productId === 'com.riverdevelopment.sparkpop.starter_pack') {
+      save.starterPackOwned = true;
+      persistSave();
+      updateUI();
+    }
+  });
+  storeProducts = await loadStoreProducts();
+  const owned = await fetchOwnedEntitlements();
+  if (owned.includes('com.riverdevelopment.sparkpop.remove_ads')) {
+    save.removeAds = true;
+    setRemoveAdsOwned(true);
+  }
+  if (owned.includes('com.riverdevelopment.sparkpop.starter_pack')) {
+    save.starterPackOwned = true;
+  }
+  persistSave();
+  updateUI();
+  requestAnimationFrame(drawFrame);
+}
+
+init();
