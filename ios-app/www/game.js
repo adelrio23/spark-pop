@@ -32,11 +32,15 @@ import {
   sfxCoin,
   sfxClick,
   sfxGameOver,
+  hapticSelect,
 } from './audio.js';
 import {
   initAds,
   setRemoveAdsOwned,
   maybeShowInterstitialOnRunEnd,
+  noteRunCompleted,
+  setPlayActive,
+  setStarterPackOwned,
   showRewardedAd,
   isRewardedAvailable,
 } from './ads.js';
@@ -505,7 +509,7 @@ async function handlePurchase(productId) {
     if (res.grant.bomb) save.boosters.bomb += res.grant.bomb;
     if (res.grant.zap) save.boosters.zap += res.grant.zap;
     if (res.grant.shuffle) save.boosters.shuffle += res.grant.shuffle;
-    if (res.grant.starterPack) save.starterPackOwned = true;
+    if (res.grant.starterPack) { save.starterPackOwned = true; setStarterPackOwned(true); }
     if (res.grant.removeAds) {
       save.removeAds = true;
       setRemoveAdsOwned(true);
@@ -538,6 +542,7 @@ async function handleRestore() {
   }
   if (set.has('com.riverdevelopment.sparkpop.starter_pack')) {
     save.starterPackOwned = true;
+    setStarterPackOwned(true);
     restoredAny = true;
   }
   persistSave();
@@ -641,6 +646,7 @@ function restoreRun(m) {
     dailyRng = null;
   }
   firstCueActive = false; // resumed runs are never "move 1 of the first-ever game"
+  setPlayActive(true);
   enterPlayView();
   return true;
 }
@@ -699,6 +705,9 @@ function startRun(newMode = 'classic') {
 
   earlyMoves = 0;
   runCoinProgress = 0;
+  declinedBoosterAds.clear();   // per-run decline memory resets on every new run
+  runCountedAsCompleted = false;
+  setPlayActive(true);
   // Only the very first-ever game (cue never seen, no saved run in the other mode) shows the cue.
   firstCueActive = !hasSeenFirstCue() && !getSavedRun(mode === 'daily' ? 'classic' : 'daily');
   enterPlayView();
@@ -714,8 +723,10 @@ function continueOrStart(m) {
   startRun(m);
 }
 
-function goHome() {
+async function goHome() {
+  if (!gameOverModal.classList.contains('hidden') && gameOverInputLocked()) return;
   sfxClick();
+  await finishCompletedRunForAds();
   clearTimeout(gameOverTimer);
   if (pendingGameOver) {
     // Leaving during the "NO MOVES LEFT" beat: finish the run cleanly instead of freezing it
@@ -725,6 +736,7 @@ function goHome() {
   }
   saveActiveRun();
   view = 'home';
+  setPlayActive(false);
   armedBooster = null;
   drag = null;
   appEl.classList.remove('fever-active');
@@ -769,6 +781,7 @@ function checkRunEnd() {
 
 function triggerGameOver() {
   runOver = true;
+  setPlayActive(false);
   pendingGameOver = false;
   armedBooster = null;
   hideFirstCue();
@@ -840,13 +853,51 @@ function triggerGameOver() {
   $('goReviveGroup').classList.toggle('short-coins', shortCoins && canRevive);
 
   gameOverModal.classList.remove('hidden');
+  armGameOverLockout();
   updateUI();
-  maybeShowInterstitialOnRunEnd();
+  // Build 4: NEVER show an interstitial here — only after the player resolves Revive
+  // (Play Again / Home), see finishCompletedRunForAds().
+}
+
+// ---- 700ms Game Over input lockout: frantic end-of-run taps can't hit Revive / Play Again / Home ----
+const GAME_OVER_LOCKOUT_MS = 700;
+let gameOverOpenedAt = -Infinity;
+let gameOverLockTimer = null;
+function gameOverInputLocked() {
+  return performance.now() - gameOverOpenedAt < GAME_OVER_LOCKOUT_MS;
+}
+function armGameOverLockout() {
+  gameOverOpenedAt = performance.now();
+  gameOverModal.classList.add('go-input-locked');
+  clearTimeout(gameOverLockTimer);
+  gameOverLockTimer = setTimeout(() => gameOverModal.classList.remove('go-input-locked'), GAME_OVER_LOCKOUT_MS);
+}
+// Swallow any pointer/click that lands on the Game Over sheet during the lockout (capture phase)
+['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click'].forEach((type) => {
+  gameOverModal.addEventListener(type, (e) => {
+    if (gameOverInputLocked()) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
+  }, true);
+});
+
+// ---- Post-Revive interstitial: fires only when leaving a finished run via Play Again / Home ----
+let runCountedAsCompleted = false;
+let finishingRun = false;
+async function finishCompletedRunForAds() {
+  if (!runOver || runCountedAsCompleted || finishingRun) return;
+  runCountedAsCompleted = true;
+  finishingRun = true;
+  noteRunCompleted(); // exactly once per completed run
+  try {
+    await maybeShowInterstitialOnRunEnd();
+  } catch {}
+  finishingRun = false;
 }
 
 function performRevive() {
   revivedThisRun = true;
   runOver = false;
+  setPlayActive(true);
+  gameOverModal.classList.remove('go-input-locked');
   const { board: nextB, snapshots } = applyReviveBlast(board);
   board = nextB;
   spawnClearVFX(snapshots, true);
@@ -877,6 +928,11 @@ function tryActivateBooster(key) {
 
   const hasFree = (save.boosters[key] || 0) > 0;
   if (!hasFree && save.coins < BOOSTER_COSTS[key]) {
+    // §15: once the player declined this booster's ad offer in this run, never reopen it — gentle wiggle only.
+    if (declinedBoosterAds.has(key)) {
+      wiggleBoosterBadge(key);
+      return;
+    }
     // Short on coins: offer a free rewarded-ad booster instead of bouncing to the shop.
     openBoosterAdOffer(key);
     return;
@@ -1607,6 +1663,25 @@ function closeModal(id) {
 
 // Booster rewarded-ad offer: shown when the player has no free booster and too few coins.
 let boosterAdKey = null;
+const declinedBoosterAds = new Set(); // per-run decline memory (§15), cleared on every new run
+const BOOSTER_BTN_IDS = { bomb: 'boosterBombBtn', shuffle: 'boosterShuffleBtn', zap: 'boosterZapBtn' };
+const BOOSTER_BADGE_IDS = { bomb: 'bombCountBadge', shuffle: 'shuffleCountBadge', zap: 'zapCountBadge' };
+function markBoosterAdDeclined() {
+  if (boosterAdKey) declinedBoosterAds.add(boosterAdKey);
+  boosterAdKey = null;
+}
+function wiggleBoosterBadge(key) {
+  const badge = $(BOOSTER_BADGE_IDS[key]);
+  const btn = $(BOOSTER_BTN_IDS[key]);
+  [badge, btn].forEach((el) => {
+    if (!el) return;
+    el.classList.remove('decline-wiggle');
+    void el.offsetWidth;
+    el.classList.add('decline-wiggle');
+    setTimeout(() => el.classList.remove('decline-wiggle'), 450);
+  });
+  hapticSelect();
+}
 const BOOSTER_NAMES = { bomb: 'PRISM BOMB', shuffle: 'TRAY SHUFFLE', zap: 'COLOR ZAP' };
 function openBoosterAdOffer(key) {
   boosterAdKey = key;
@@ -1636,8 +1711,8 @@ async function watchBoosterAd() {
 
 function bindEvents() {
   $('boosterAdWatchBtn').addEventListener('click', watchBoosterAd);
-  $('boosterAdShopBtn').addEventListener('click', () => { closeModal('boosterAdModal'); openModal('shopModal'); });
-  $('boosterAdCloseBtn').addEventListener('click', () => closeModal('boosterAdModal'));
+  $('boosterAdShopBtn').addEventListener('click', () => { markBoosterAdDeclined(); closeModal('boosterAdModal'); openModal('shopModal'); });
+  $('boosterAdCloseBtn').addEventListener('click', () => { markBoosterAdDeclined(); closeModal('boosterAdModal'); });
   $('playClassicBtn').addEventListener('click', () => continueOrStart('classic'));
   $('playDailyBtn').addEventListener('click', () => continueOrStart('daily'));
   $('newGameBtn').addEventListener('click', () => startRun('classic'));
@@ -1645,7 +1720,11 @@ function bindEvents() {
   $('hudHelpBtn').addEventListener('click', () => openModal('helpModal'));
   $('hudHomeBtn').addEventListener('click', goHome);
   $('goHomeBtn').addEventListener('click', goHome);
-  $('goPlayAgainBtn').addEventListener('click', () => startRun(mode));
+  $('goPlayAgainBtn').addEventListener('click', async () => {
+    if (gameOverInputLocked()) return;
+    await finishCompletedRunForAds();
+    startRun(mode);
+  });
 
   $('homeShopBtn').addEventListener('click', () => openModal('shopModal'));
   $('homeCoinsBtn').addEventListener('click', () => openModal('shopModal'));
@@ -1688,6 +1767,7 @@ function bindEvents() {
   });
 
   $('doubleCoinsAdBtn')?.addEventListener('click', async () => {
+    if (gameOverInputLocked()) return;
     sfxClick();
     const res = await showRewardedAd();
     if (res.rewarded) {
@@ -1704,6 +1784,7 @@ function bindEvents() {
   });
 
   $('reviveAdBtn').addEventListener('click', async () => {
+    if (gameOverInputLocked()) return;
     sfxClick();
     const res = await showRewardedAd();
     if (res.rewarded) performRevive();
@@ -1711,6 +1792,7 @@ function bindEvents() {
   });
 
   $('reviveCoinBtn').addEventListener('click', () => {
+    if (gameOverInputLocked()) return;
     if (save.coins < BOOSTER_COSTS.revive) {
       openModal('shopModal');
       return;
@@ -1735,6 +1817,9 @@ function bindEvents() {
 }
 
 window.__SPARK_QA__ = {
+  getDeclinedBoosters: () => [...declinedBoosterAds],
+  isGameOverLocked: () => gameOverInputLocked(),
+  getGameOverOpenedAgo: () => performance.now() - gameOverOpenedAt,
   getState: () => ({ view, mode, runOver, pendingGameOver, firstCueActive, score, streak, feverGauge, feverMovesLeft, coins: save.coins, boosters: save.boosters, removeAds: save.removeAds, starterPackOwned: save.starterPackOwned, trayCount: tray.filter(Boolean).length }),
   getDragState: () => (drag ? { slotIdx: drag.slotIdx, px: drag.pointerX, py: drag.pointerY, tlx: drag.topLeftX, tly: drag.topLeftY, valid: drag.valid, isTouch: drag.isTouch } : null),
   getFrameStats: () => ({ loops: rafLoopsStarted, frames: framesDrawn }),
@@ -1761,6 +1846,46 @@ window.__SPARK_QA__ = {
     streak = 3;
     feverGauge = 78;
     feverMovesLeft = 0;
+    updateUI();
+  },
+  stageDailyShowcase: () => {
+    startRun('daily');
+    const demo = [
+      [4, 4, -1, 2, 2, 2, -1, 0],
+      [4, -1, -1, 2, -1, 5, 5, 0],
+      [-1, 1, 1, -1, -1, 5, -1, -1],
+      [3, 3, 1, 1, -1, -1, 4, 4],
+      [3, -1, -1, 0, 0, -1, 4, -1],
+      [-1, 2, 2, 0, -1, 1, -1, 5],
+      [5, 2, -1, -1, 3, 3, 3, 5],
+      [5, -1, -1, 4, 4, -1, 1, 1],
+    ];
+    board = demo.map((r) => r.slice());
+    score = 5240;
+    displayScore = 5240;
+    streak = 2;
+    feverGauge = 45;
+    updateUI();
+  },
+  stageSparkChainShowcase: () => {
+    window.__SPARK_QA__.stageShowcaseBoard();
+    feverGauge = 64;
+    feverMovesLeft = 0;
+    streak = 3;
+    // clear a row of same-color jewels mid-chain for the screenshot
+    beams.push({ kind: 'row', idx: 5, t: 0.12, dur: 0.36, color: '#60EFFF' });
+    beams.push({ kind: 'col', idx: 2, t: 0.12, dur: 0.36, color: '#FF6AD5' });
+    shockwaves.push({ x: boardX + 2.5 * cellPx, y: boardY + 5.5 * cellPx, r: 20, maxR: boardPx * 0.42, t: 0.3, color: '#60EFFF' });
+    spawnClearVFX([
+      { r: 5, c: 0, color: 1, kind: 'line' },
+      { r: 5, c: 1, color: 1, kind: 'line' },
+      { r: 5, c: 2, color: 1, kind: 'chain' },
+      { r: 5, c: 3, color: 1, kind: 'chain' },
+      { r: 4, c: 2, color: 1, kind: 'chain' },
+      { r: 6, c: 2, color: 1, kind: 'chain' },
+    ], true);
+    addPopup(boardX + boardPx * 0.5, boardY + boardPx * 0.62, 'SPARK CHAIN x4!', '#60EFFF', 30);
+    addPopup(boardX + boardPx * 0.5, boardY + boardPx * 0.74, '+480 CHAIN BONUS', '#FFE066', 22);
     updateUI();
   },
   stageFeverComboShowcase: () => {
@@ -1810,6 +1935,7 @@ async function init() {
   setSoundEnabled(save.sound);
   setHapticsEnabled(save.haptics);
   setRemoveAdsOwned(save.removeAds);
+  setStarterPackOwned(save.starterPackOwned);
   bindEvents();
   updateLayout();
   renderHomeLogo();
@@ -1824,6 +1950,7 @@ async function init() {
       updateUI();
     } else if (productId === 'com.riverdevelopment.sparkpop.starter_pack') {
       save.starterPackOwned = true;
+      setStarterPackOwned(true);
       persistSave();
       updateUI();
     }
@@ -1836,6 +1963,7 @@ async function init() {
   }
   if (owned.includes('com.riverdevelopment.sparkpop.starter_pack')) {
     save.starterPackOwned = true;
+    setStarterPackOwned(true);
   }
   persistSave();
   updateUI();

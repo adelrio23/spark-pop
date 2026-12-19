@@ -1,6 +1,14 @@
 // Spark Pop — AdMob (@capacitor-community/admob ^9.1.0) Integration
 // Defaults to Google's official iOS test unit IDs during development.
 // NEVER renders HTML placeholder ads on native iOS (if not ready, skip cleanly).
+//
+// Build 4 — Studio KB §16 interstitial cadence:
+//   * first-ever interstitial only after >= 3 completed runs AND >= 3 min cumulative play
+//   * returning sessions: >= 75 s of session play before any interstitial
+//   * >= 120 s between interstitials, <= 1 per 3 completed runs, <= 3 per session
+//   * no interstitial for >= 120 s after any rewarded ad
+//   * Remove Ads / Starter Pack owners: zero interstitials
+//   * interstitials only fire from the post-Revive exit (Play Again / Home), never on Game Over itself
 
 import { setMutedForAd } from './audio.js';
 
@@ -19,15 +27,54 @@ const LIVE_UNITS = {
 
 const UNITS = USE_LIVE_ADS ? LIVE_UNITS : TEST_UNITS;
 
-const INTERSTITIAL_MIN_RUNS = 3;
-const INTERSTITIAL_COOLDOWN_MS = 45000;
+export const INTERSTITIAL_MIN_RUNS = 3;
+export const INTERSTITIAL_RUNS_BETWEEN = 3;
+export const INTERSTITIAL_COOLDOWN_MS = 120000;
+export const NEW_PLAYER_MIN_PLAY_MS = 180000;
+export const RETURNING_SESSION_GRACE_MS = 75000;
+export const MAX_INTERSTITIALS_PER_SESSION = 3;
+export const POST_REWARDED_PROTECTION_MS = 120000;
+
+const CADENCE_KEY = 'sparkPop_adCadence';
+const SESSION_KEY = 'sparkPop_sessionsStarted';
+
+// Injectable clock (QA can drive time deterministically)
+let nowFn = () => Date.now();
+export function setAdClock(fn) { nowFn = typeof fn === 'function' ? fn : () => Date.now(); }
 
 let initialized = false;
 let interstitialReady = false;
 let rewardedReady = false;
 let removeAdsOwned = false;
-let completedRunsSinceAd = 0;
-let lastAdShownAt = 0;
+let starterPackOwned = false;
+
+function readJSON(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v && typeof v === 'object' ? v : fallback; } catch { return fallback; }
+}
+function writeJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} }
+
+// Persisted across launches: completed runs, cumulative play ms, whether any interstitial ever showed
+let persisted = { completedRuns: 0, totalPlayMs: 0, firstInterstitialShown: false, runsSinceInterstitial: 0, lastInterstitialAt: 0, lastRewardedAt: 0 };
+{
+  const p = readJSON(CADENCE_KEY, {});
+  persisted = { ...persisted, ...p };
+}
+function persistCadence() { writeJSON(CADENCE_KEY, persisted); }
+
+// Session state (reset every launch)
+let returningSession = false;
+let sessionPlayMs = 0;
+let interstitialsThisSession = 0;
+let lastTickAt = 0;
+let playActive = false;
+{
+  let n = 0;
+  try { n = Number(localStorage.getItem(SESSION_KEY) || 0) || 0; } catch {}
+  returningSession = n > 0;
+  try { localStorage.setItem(SESSION_KEY, String(n + 1)); } catch {}
+}
+
+function isAdFree() { return removeAdsOwned || starterPackOwned; }
 
 function getAdMob() {
   if (typeof window === 'undefined') return null;
@@ -37,6 +84,76 @@ function getAdMob() {
 
 export function setRemoveAdsOwned(v) {
   removeAdsOwned = !!v;
+}
+export function setStarterPackOwned(v) {
+  starterPackOwned = !!v;
+}
+
+// ---- Play-time tracking (call setPlayActive(true) while a run is on screen and being played) ----
+function tickPlayTime() {
+  const t = nowFn();
+  if (playActive && lastTickAt) {
+    const dt = Math.max(0, Math.min(5000, t - lastTickAt)); // clamp gaps (backgrounded app)
+    sessionPlayMs += dt;
+    persisted.totalPlayMs += dt;
+  }
+  lastTickAt = t;
+}
+export function setPlayActive(v) {
+  tickPlayTime();
+  playActive = !!v;
+}
+if (typeof window !== 'undefined') {
+  setInterval(() => { if (playActive) { tickPlayTime(); persistCadence(); } }, 1000);
+  globalThis.document?.addEventListener?.('visibilitychange', () => {
+    tickPlayTime();
+    if (document.visibilityState === 'hidden') { playActive = false; persistCadence(); }
+  });
+}
+
+// ---- Completed runs (once per finished run, when the player leaves the Game Over sheet) ----
+export function noteRunCompleted() {
+  persisted.completedRuns += 1;
+  persisted.runsSinceInterstitial += 1;
+  persistCadence();
+  return persisted.completedRuns;
+}
+
+export function noteRewardedAdWatched() {
+  persisted.lastRewardedAt = nowFn();
+  persistCadence();
+}
+
+/**
+ * Pure eligibility check for §16. Returns { ok, reason }.
+ */
+export function interstitialEligibility() {
+  tickPlayTime();
+  const now = nowFn();
+  if (isAdFree()) return { ok: false, reason: 'ad_free' };
+  if (interstitialsThisSession >= MAX_INTERSTITIALS_PER_SESSION) return { ok: false, reason: 'session_cap' };
+  if (!persisted.firstInterstitialShown) {
+    if (persisted.completedRuns < INTERSTITIAL_MIN_RUNS) return { ok: false, reason: 'new_player_runs' };
+    if (persisted.totalPlayMs < NEW_PLAYER_MIN_PLAY_MS) return { ok: false, reason: 'new_player_playtime' };
+  }
+  if (returningSession && sessionPlayMs < RETURNING_SESSION_GRACE_MS) return { ok: false, reason: 'session_grace' };
+  if (persisted.runsSinceInterstitial < INTERSTITIAL_RUNS_BETWEEN && persisted.firstInterstitialShown) return { ok: false, reason: 'runs_between' };
+  if (persisted.lastInterstitialAt && now - persisted.lastInterstitialAt < INTERSTITIAL_COOLDOWN_MS) return { ok: false, reason: 'cooldown' };
+  if (persisted.lastRewardedAt && now - persisted.lastRewardedAt < POST_REWARDED_PROTECTION_MS) return { ok: false, reason: 'post_rewarded' };
+  return { ok: true, reason: 'eligible' };
+}
+
+export function getAdCadenceState() {
+  tickPlayTime();
+  return {
+    ...persisted,
+    returningSession,
+    sessionPlayMs,
+    interstitialsThisSession,
+    removeAdsOwned,
+    starterPackOwned,
+    eligibility: interstitialEligibility(),
+  };
 }
 
 export async function initAds() {
@@ -90,7 +207,7 @@ export async function initAds() {
 
 export async function preloadInterstitial() {
   const AdMob = getAdMob();
-  if (!AdMob || removeAdsOwned) return;
+  if (!AdMob || isAdFree()) return;
   try {
     await AdMob.prepareInterstitial({ adId: UNITS.interstitial, isTesting: !USE_LIVE_ADS });
     interstitialReady = true;
@@ -110,14 +227,24 @@ export async function preloadRewarded() {
   }
 }
 
+function markInterstitialShown() {
+  interstitialsThisSession += 1;
+  persisted.firstInterstitialShown = true;
+  persisted.runsSinceInterstitial = 0;
+  persisted.lastInterstitialAt = nowFn();
+  persistCadence();
+}
+
+/**
+ * Called ONLY after the player has resolved the Revive choice and taps Play Again / Home.
+ * Never called from triggerGameOver().
+ */
 export async function maybeShowInterstitialOnRunEnd() {
-  completedRunsSinceAd += 1;
-  if (removeAdsOwned) return false;
+  const elig = interstitialEligibility();
+  logDecision(elig);
+  if (!elig.ok) return false;
   const AdMob = getAdMob();
   if (!AdMob) return false; // Never show HTML fake ads
-  const now = Date.now();
-  if (completedRunsSinceAd < INTERSTITIAL_MIN_RUNS) return false;
-  if (now - lastAdShownAt < INTERSTITIAL_COOLDOWN_MS) return false;
   if (!interstitialReady) {
     preloadInterstitial();
     return false;
@@ -125,8 +252,7 @@ export async function maybeShowInterstitialOnRunEnd() {
   try {
     setMutedForAd(true);
     await AdMob.showInterstitial();
-    completedRunsSinceAd = 0;
-    lastAdShownAt = Date.now();
+    markInterstitialShown();
     return true;
   } catch {
     setMutedForAd(false);
@@ -134,12 +260,19 @@ export async function maybeShowInterstitialOnRunEnd() {
   }
 }
 
+// QA log of every interstitial decision with timestamps (§16.6 cadence gate)
+const decisionLog = [];
+function logDecision(elig) {
+  decisionLog.push({ at: nowFn(), ...elig, completedRuns: persisted.completedRuns, totalPlayMs: Math.round(persisted.totalPlayMs), sessionPlayMs: Math.round(sessionPlayMs), interstitialsThisSession });
+}
+export function getInterstitialDecisionLog() { return decisionLog.slice(); }
+
 export async function showRewardedAd() {
   const AdMob = getAdMob();
   if (!AdMob) {
     // On non-native web preview only: allow testing rewarded revive cleanly
     if (typeof window !== 'undefined' && !window.Capacitor?.isNativePlatform?.()) {
-      lastAdShownAt = Date.now();
+      noteRewardedAdWatched();
       return { rewarded: true, webPreview: true };
     }
     return { rewarded: false };
@@ -152,7 +285,7 @@ export async function showRewardedAd() {
     setMutedForAd(true);
     const res = await AdMob.showRewardVideoAd();
     setMutedForAd(false);
-    lastAdShownAt = Date.now(); // Reset interstitial cooldown on rewarded ad
+    noteRewardedAdWatched(); // >= 120 s interstitial protection after any rewarded ad
     return { rewarded: Boolean(res?.amount || res?.type || true) };
   } catch {
     setMutedForAd(false);
@@ -165,3 +298,13 @@ export function isRewardedAvailable() {
   if (!AdMob) return !(typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.());
   return rewardedReady;
 }
+
+// QA hooks: simulate a native interstitial being shown / inspect state without a device.
+export const __adsQA = {
+  simulateInterstitialShownIfEligible() {
+    const elig = interstitialEligibility();
+    logDecision(elig);
+    if (elig.ok) markInterstitialShown();
+    return elig;
+  },
+};

@@ -89,6 +89,19 @@ GitHub repo: `https://github.com/adelrio23/spark-pop` — GitHub Pages is enable
 5. **Diagnostics → Crash Data:** App Functionality + Analytics, Linked = No, Tracking = No.
 6. **Diagnostics → Performance Data:** App Functionality + Analytics, Linked = No, Tracking = No.
 
-### Screenshots
-- **iPhone 6.9"** (`1320×2868`): `qa-screenshots/iphone-home.png`, `iphone-gameplay.png`, `iphone-combo-fever.png`, `iphone-daily.png`, `iphone-shop.png`
-- **iPad 13"** (`2064×2752`): `qa-screenshots/ipad-home.png`, `ipad-gameplay.png`, `ipad-daily.png`, `ipad-shop.png`
+### Screenshots (Build 4 — fresh captures, lead with Spark Chains & Fever Mode)
+All captured from the Build 4 web build with Playwright at exact App Store resolutions; wallet shows the current 25-coin starting economy and no tip/coach banners.
+
+**iPhone 6.9" (`1320×2868`)** — `app-store/screenshots/`
+1. `iphone-69-01-spark-chain.png` — **Spark Chains:** active 8×8 board of glossy jewel blocks mid "SPARK CHAIN x4!" with +480 chain bonus, Fever gauge charging, clean HUD.
+2. `iphone-69-02-fever-mode.png` — **Fever Mode:** 2X Fever active (glowing gold board rim, full Fever gauge), Spark Chain x5, Prism Bomb / Shuffle / Color Zap boosters.
+3. `iphone-69-03-home.png` — **Spark Pop home:** logo, "Spark Chains • Fever Prism Bombs" tagline, Best Score, Daily Streak, Classic Play, Daily Challenge.
+4. `iphone-69-04-daily-challenge.png` — **Daily Challenge:** date-seeded board with star-milestone progress bar ("All 3 stars earned!").
+5. `iphone-69-05-shop-boosters.png` — **Prism Shop:** Starter Pack, Remove Ads, Spark Pouch, Prism Chest, Spark Vault, Restore Purchases (custom icons, zero emojis).
+
+**iPad 13" (`2064×2752`)** — `app-store/screenshots/`
+1. `ipad-13-01-spark-chain.png` — Spark Chains on the big iPad board.
+2. `ipad-13-02-fever-mode.png` — 2X Fever Mode with Spark Chain.
+3. `ipad-13-03-home.png` — Spark Pop home screen.
+4. `ipad-13-04-daily-challenge.png` — Daily Challenge with star milestones.
+5. `ipad-13-05-shop-boosters.png` — Prism Shop.

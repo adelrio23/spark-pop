@@ -988,3 +988,16 @@ html, body {
   box-shadow: 0 6px 0 #780D47, 0 0 26px rgba(255, 61, 139, 0.55), inset 0 2px 0 rgba(255, 255, 255, 0.38); }
 .go-revive-group.short-coins .btn-revive-ad { box-shadow: 0 6px 0 #780D47, 0 0 34px rgba(255, 110, 180, 0.85), inset 0 2px 0 rgba(255, 255, 255, 0.45); }
 @media (min-width: 768px) { .btn-revive-ad { min-height: 84px; font-size: 23px; } }
+
+
+/* Build 4: 700ms Game Over input lockout (visuals unchanged, taps swallowed) */
+#gameOverModal.go-input-locked button { pointer-events: none; }
+
+/* Build 4: gentle badge wiggle when a declined empty booster is tapped again (§15) */
+@keyframes declineWiggle {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20% { transform: translateX(-3px) rotate(-7deg); }
+  45% { transform: translateX(3px) rotate(6deg); }
+  70% { transform: translateX(-2px) rotate(-4deg); }
+}
+.decline-wiggle { animation: declineWiggle 0.42s ease-in-out; }
