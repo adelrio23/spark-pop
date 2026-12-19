@@ -5,3 +5,5 @@ ios-app/ios/App/App/public/
 .DS_Store
 *.log
 qa-screenshots/
+overnight-qa/
+build-monitor/

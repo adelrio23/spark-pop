@@ -28,6 +28,9 @@
           <span class="plus-badge">+</span>
         </button>
         <div class="home-top-actions">
+          <button id="homeHelpBtn" class="icon-btn icon-btn-help" aria-label="How to Play">
+            <span class="help-glyph">?</span>
+          </button>
           <button id="homeShopBtn" class="icon-btn icon-btn-gem" aria-label="Shop">
             <span class="ico" data-icon="shop"></span>
           </button>
@@ -67,12 +70,18 @@
         <div class="home-cta-stack">
           <button id="playClassicBtn" class="btn-3d btn-primary">
             <span class="ico btn-ico" data-icon="play"></span>
-            <span>CLASSIC PLAY</span>
+            <div class="btn-stack-text">
+              <span id="playClassicLabel">CLASSIC PLAY</span>
+              <small id="playClassicSub" class="hidden"></small>
+            </div>
+          </button>
+          <button id="newGameBtn" class="btn-3d btn-secondary btn-newgame hidden">
+            <span>NEW CLASSIC GAME</span>
           </button>
           <button id="playDailyBtn" class="btn-3d btn-daily">
             <span class="ico btn-ico" data-icon="calendar"></span>
             <div class="btn-daily-text">
-              <span>DAILY CHALLENGE</span>
+              <span id="playDailyLabel">DAILY CHALLENGE</span>
               <small id="homeDailySub">Earn 3 Stars &amp; +150 Coins</small>
             </div>
           </button>
@@ -104,6 +113,9 @@
           <button id="hudCoinsBtn" class="pill pill-coin pill-sm" aria-label="Open Shop">
             <span class="ico" data-icon="coin"></span>
             <span id="hudCoinsVal">250</span>
+          </button>
+          <button id="hudHelpBtn" class="icon-btn icon-btn-sm icon-btn-help" aria-label="How to Play">
+            <span class="help-glyph">?</span>
           </button>
           <button id="hudSettingsBtn" class="icon-btn icon-btn-sm" aria-label="Settings">
             <span class="ico" data-icon="gear"></span>
@@ -144,6 +156,12 @@
         <button id="cancelBoosterBtn" class="banner-cancel">CANCEL</button>
       </div>
     </header>
+
+    <!-- FIRST-RUN COACH CUE (anchored in the gap above the board) -->
+    <div id="coachCue" class="coach-cue hidden" role="status" aria-live="polite">
+      <span class="coach-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v13M6.5 11.5 12 17l5.5-5.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <span id="coachCueText">Drag a tray piece onto the board</span>
+    </div>
 
     <!-- BOOSTER DOCK (anchored cleanly at bottom safe-area) -->
     <footer id="boosterDock" class="booster-dock hidden">
@@ -241,6 +259,39 @@
         </div>
 
         <p class="settings-version">Spark Pop v1.0.0 &bull; River Development</p>
+      </div>
+    </div>
+
+    <!-- HOW TO PLAY MODAL -->
+    <div id="helpModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="How to Play">
+      <div class="modal-card help-card">
+        <div class="modal-header">
+          <div class="modal-title-row">
+            <span class="help-glyph help-glyph-title">?</span>
+            <h2>HOW TO PLAY</h2>
+          </div>
+          <button class="icon-btn icon-btn-sm modal-close" data-close="helpModal" aria-label="Close How to Play">
+            <span class="ico" data-icon="close"></span>
+          </button>
+        </div>
+        <div class="help-rules">
+          <div class="help-rule">
+            <canvas class="help-art" data-art="drag" width="176" height="120"></canvas>
+            <div class="help-text"><strong>1. DRAG &amp; DROP</strong><span>Drag a tray piece onto empty cells. Fill rows or columns.</span></div>
+          </div>
+          <div class="help-rule">
+            <canvas class="help-art" data-art="chain" width="176" height="120"></canvas>
+            <div class="help-text"><strong>2. SPARK CHAIN</strong><span>Clear a line with 4+ same-color jewels to blast touching matches.</span></div>
+          </div>
+          <div class="help-rule">
+            <canvas class="help-art" data-art="fever" width="176" height="120"></canvas>
+            <div class="help-text"><strong>3. FEVER &amp; BOOSTERS</strong><span>Keep clearing to charge Fever: 2X score + a free Prism Bomb.</span></div>
+          </div>
+        </div>
+        <button class="btn-3d btn-primary modal-close" data-close="helpModal">
+          <span class="ico btn-ico" data-icon="play"></span>
+          <span>GOT IT!</span>
+        </button>
       </div>
     </div>
 

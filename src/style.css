@@ -873,3 +873,80 @@ html, body {
   .booster-name { font-size: 12px; }
   .modal-card { max-width: 500px; padding: 26px; }
 }
+
+/* ===== Overnight polish (Dec 19): onboarding coach, How to Play, resume CTAs, iPad safe area ===== */
+.home-screen.hidden, .home-screen.hidden * { pointer-events: none !important; }
+
+.icon-btn-help .help-glyph,
+.help-glyph {
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1;
+  color: #FFE58A;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), 0 0 12px rgba(255, 209, 71, 0.55);
+}
+.help-glyph-title { font-size: 26px; width: 26px; text-align: center; }
+
+.btn-stack-text { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.btn-stack-text small { font-size: 12px; font-weight: 600; opacity: 0.9; margin-top: 2px; letter-spacing: 0.02em; }
+.btn-newgame { min-height: 48px; font-size: 16px; }
+
+.coach-cue {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 8px 16px 8px 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(52, 38, 120, 0.96), rgba(24, 17, 64, 0.98));
+  border: 2px solid rgba(255, 224, 102, 0.85);
+  color: #FFF6D0;
+  font-weight: 700;
+  font-size: 15px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), 0 0 18px rgba(255, 209, 71, 0.35);
+  animation: coachBob 1.1s ease-in-out infinite;
+}
+.coach-arrow { display: inline-flex; width: 22px; height: 22px; color: #FFE066; }
+.coach-arrow svg { width: 100%; height: 100%; }
+@keyframes coachBob {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50% { transform: translateX(-50%) translateY(4px); }
+}
+
+.help-card { gap: 16px; }
+.help-rules { display: flex; flex-direction: column; gap: 12px; }
+.help-rule {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 18px;
+  background: rgba(10, 7, 30, 0.55);
+  border: 1.5px solid rgba(145, 175, 255, 0.22);
+}
+.help-art { flex-shrink: 0; border-radius: 14px; width: 132px !important; height: 90px !important; }
+.help-text { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.help-text strong { font-size: 15px; letter-spacing: 0.04em; color: #FFE58A; }
+.help-text span { font-size: 14px; line-height: 1.3; color: #E6ECFF; }
+
+@media (max-width: 380px) {
+  .help-art { width: 110px !important; height: 76px !important; }
+  .coach-cue { font-size: 14px; }
+}
+
+@media (min-width: 768px) {
+  .game-hud { padding-top: calc(var(--safe-top) + 10px); }
+  .coach-cue { font-size: 19px; padding: 10px 22px 10px 16px; }
+  .coach-arrow { width: 26px; height: 26px; }
+  .help-art { width: 176px !important; height: 120px !important; }
+  .help-text strong { font-size: 18px; }
+  .help-text span { font-size: 16px; }
+  .btn-newgame { min-height: 54px; font-size: 18px; }
+}
