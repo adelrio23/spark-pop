@@ -4,7 +4,7 @@
 
 import { setMutedForAd } from './audio.js';
 
-const USE_LIVE_ADS = false;
+const USE_LIVE_ADS = true;
 
 const TEST_UNITS = {
   interstitial: 'ca-app-pub-3940256099942544/4411468910',
@@ -12,9 +12,9 @@ const TEST_UNITS = {
 };
 
 const LIVE_UNITS = {
-  // TODO: Replace with live Spark Pop iOS AdMob unit IDs before App Store release
-  interstitial: 'ca-app-pub-3940256099942544/4411468910',
-  rewarded: 'ca-app-pub-3940256099942544/1712485313',
+  // Live Spark Pop iOS AdMob unit IDs (pub-8642308061772821)
+  interstitial: 'ca-app-pub-8642308061772821/7091576701',
+  rewarded: 'ca-app-pub-8642308061772821/9554088511',
 };
 
 const UNITS = USE_LIVE_ADS ? LIVE_UNITS : TEST_UNITS;
