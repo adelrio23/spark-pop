@@ -50,14 +50,21 @@ export const BOOSTER_COSTS = {
   revive: 100,
 };
 
-// Tight coin faucet: fractional coin progress per clear event. The game banks the
-// fraction across moves and pays out whole coins, so an average run earns ~10-25 coins.
+// v1.0.1 (Alex): no coin caps anywhere. To balance uncapped earning, the coin faucet is
+// ~20% slower than Build 3: fractional coin progress per clear event. The game banks the
+// fraction across moves and pays out whole coins.
 export const COIN_RATES = {
-  perLine: 0.1,
-  sparkChain: 0.1,
-  fever: 0.1,
-  allClear: 1,
+  perLine: 0.08,
+  sparkChain: 0.08,
+  fever: 0.08,
+  allClear: 0.8,
 };
+
+// End-of-run completion bonus: 2 coins base, +1 per 25,000 points. v1.0.1: uncapped
+// (Build 3 capped this at 6 coins).
+export function completionCoinBonus(score) {
+  return Math.max(2, 2 + Math.floor((Number(score) || 0) / 25000));
+}
 
 export function hashString(str) {
   let h = 2166136261 >>> 0;
@@ -313,7 +320,7 @@ export function resolveMove(state, piece, row, col) {
     coinsEarned += clears.totalLines * COIN_RATES.perLine;
 
     if (!wasInFever) {
-      feverGauge = Math.min(100, feverGauge + clears.totalLines * 28 + (clears.chainCells.length > 0 ? 18 : 0) + (streak >= 3 ? 10 : 0));
+      feverGauge = Math.min(100, feverGauge + clears.totalLines * 14 + (clears.chainCells.length > 0 ? 9 : 0) + (streak >= 3 ? 5 : 0));
       if (feverGauge >= 100) {
         feverTriggered = true;
         freeBombGranted = true;
@@ -331,7 +338,7 @@ export function resolveMove(state, piece, row, col) {
       feverMovesLeft = Math.max(0, feverMovesLeft - 1);
       if (feverMovesLeft === 0) feverGauge = 0;
     } else {
-      feverGauge = Math.max(0, feverGauge - 6);
+      feverGauge = Math.max(0, feverGauge - 3);
     }
   }
 

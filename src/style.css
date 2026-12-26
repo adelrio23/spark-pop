@@ -1001,3 +1001,49 @@ html, body {
   70% { transform: translateX(-2px) rotate(-4deg); }
 }
 .decline-wiggle { animation: declineWiggle 0.42s ease-in-out; }
+
+/* ===== v1.0.1: Spark Chain tip (menu) + one-time first Spark Chain callout ===== */
+.mechanic-pill {
+  max-width: calc(100vw - 32px);
+  text-align: center;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+}
+.spark-chain-tip {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(20, 52, 96, 0.94), rgba(12, 16, 56, 0.96));
+  border: 2px solid rgba(96, 239, 255, 0.85);
+  color: #E8FBFF;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), 0 0 18px rgba(96, 239, 255, 0.35);
+  animation: sparkTipIn 0.25s ease-out;
+}
+.spark-chain-tip strong { color: #60EFFF; letter-spacing: 0.04em; }
+@keyframes sparkTipIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(6px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+@media (max-width: 380px) {
+  .spark-chain-tip { font-size: 12px; }
+  .mechanic-pill { font-size: 11px; }
+}
+/* Short phones (e.g. 320x568): the bottom tip used to fall below the fold. Tighten vertical
+   spacing so the Spark Chain tip stays fully visible without overlapping the Daily button. */
+@media (max-height: 600px) {
+  .home-screen { padding-top: calc(var(--safe-top) + 8px); padding-bottom: calc(var(--safe-bottom) + 8px); }
+  .home-center { gap: 8px; }
+  .brand-emblem { width: min(120px, 30vw); height: min(120px, 30vw); border-radius: 26px; }
+  .home-cta-stack { gap: 8px; margin-top: 2px; }
+  .mechanic-pill { padding: 6px 12px; }
+}

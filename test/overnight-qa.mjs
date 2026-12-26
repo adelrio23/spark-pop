@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import {
   BOARD_SIZE, SHAPES, createEmptyBoard, cloneBoard, canPlace, listPlacements, hasAnyMove, hasAnyPlacement,
-  resolveMove, dealFairTray, mulberry32, createDailyChallenge, canPlaceSequence,
+  resolveMove, dealFairTray, mulberry32, createDailyChallenge, canPlaceSequence, completionCoinBonus,
 } from '../src/engine.js';
 
 const require = createRequire(import.meta.url);
@@ -88,7 +88,7 @@ function simulate(seed, mode) {
     }
   }
   // Build 3 economy: whole coins banked from play + end-of-run completion bonus (mirrors game.js)
-  const completionBonus = Math.min(6, Math.max(2, 2 + Math.floor(score / 25000)));
+  const completionBonus = completionCoinBonus(score);
   const coinsEarned = Math.floor(coinAcc + 1e-9) + completionBonus;
   return { seed, mode, score, moves, lines, chains, fevers, deals, unfairTrays, firstTrayPlayable, coinsEarned, ended: moves < maxMoves };
 }

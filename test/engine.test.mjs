@@ -14,6 +14,7 @@ import {
   canPlaceSequence,
   dealFairTray,
   createDailyChallenge,
+  completionCoinBonus,
   mulberry32,
 } from '../src/engine.js';
 
@@ -58,18 +59,60 @@ test('Spark Chain triggers when 4+ tiles in a cleared line share a color', () =>
 test('Streak multiplier and Fever Mode ignition + free Prism Bomb grant', () => {
   const b = createEmptyBoard();
   for (let c = 0; c < 7; c++) b[0][c] = 2; // 7 Emerald tiles in row 0
-  const state = { board: b, streak: 2, feverGauge: 80, feverMovesLeft: 0 };
   const dot = { shape: SHAPES[0], color: 2 }; // 1x1 Emerald finishes row 0
-  const res = resolveMove(state, dot, 0, 7);
-
+  // This clear is 1 line + All Clear, no Spark Chain tiles, streak -> 3:
+  // v1.0.1 half-speed Fever charge = +14 + 0 + 5 = +19 (was +28 + 0 + 10 = +38).
+  const res = resolveMove({ board: b, streak: 2, feverGauge: 80, feverMovesLeft: 0 }, dot, 0, 7);
   assert.equal(res.ok, true);
   assert.equal(res.streak, 3);
+  assert.equal(res.clears.totalLines, 1);
+  // Under the old speed 80 + 38 ignited Fever; at half speed 80 + 19 = 99 does not.
+  assert.equal(res.feverTriggered, false);
+  assert.equal(res.feverGauge, 99);
+
+  const ignite = resolveMove({ board: b, streak: 2, feverGauge: 81, feverMovesLeft: 0 }, dot, 0, 7);
+  assert.equal(ignite.feverTriggered, true);
+  assert.equal(ignite.freeBombGranted, true);
+  assert.equal(ignite.feverMovesLeft, 6);
+  assert.equal(ignite.feverMult, 2);
+  // Build 3 tight economy: Fever pays a small fractional coin bonus, never a big dump
+  assert.ok(ignite.coinsEarned > 0 && ignite.coinsEarned <= 2, `Fever coin bonus must be tiny, got ${ignite.coinsEarned}`);
+});
+
+test('v1.0.1 Fever charges at half speed (incl. Spark Chain bonus) and decays at half speed', () => {
+  // Plain single-line clear, mixed colors (no Spark Chain), streak 1: +14 (was +28)
+  const b = createEmptyBoard();
+  b[0] = [0, 1, 2, 3, 0, 1, 2, -1];
+  const dot = { shape: SHAPES[0], color: 3 };
+  let res = resolveMove({ board: b, streak: 0, feverGauge: 0, feverMovesLeft: 0 }, dot, 0, 7);
+  assert.equal(res.clears.totalLines, 1);
+  assert.equal(res.clears.chainCells.length, 0);
+  assert.equal(res.feverGauge, 14);
+
+  // Plain single-line clear with streak reaching 3: +14 + 5 = +19 (was +28 + 10)
+  res = resolveMove({ board: b, streak: 2, feverGauge: 10, feverMovesLeft: 0 }, dot, 0, 7);
+  assert.equal(res.streak, 3);
+  assert.equal(res.feverGauge, 29);
+
+  // Spark Chain clear, streak 1: 5 Ruby in row 4 with a touching Ruby cluster above.
+  const c = createEmptyBoard();
+  c[4] = [0, 0, 0, 0, 0, 3, 3, -1];
+  c[3][1] = 0; c[2][1] = 0; c[2][2] = 0;
+  res = resolveMove({ board: c, streak: 0, feverGauge: 0, feverMovesLeft: 0 }, { shape: SHAPES[0], color: 3 }, 4, 7);
+  assert.equal(res.clears.totalLines, 1);
+  assert.ok(res.clears.chainCells.length > 0);
+  assert.equal(res.feverGauge, 14 + 9); // was 28 + 18
+
+  // Non-clear placement decays the gauge by 3 (was 6)
+  const empty = createEmptyBoard();
+  res = resolveMove({ board: empty, streak: 1, feverGauge: 40, feverMovesLeft: 0 }, { shape: SHAPES[0], color: 1 }, 3, 3);
+  assert.equal(res.clears.totalLines, 0);
+  assert.equal(res.feverGauge, 37);
+
+  // Free Prism Bomb is still granted when Fever fills
+  res = resolveMove({ board: b, streak: 0, feverGauge: 86, feverMovesLeft: 0 }, dot, 0, 7);
   assert.equal(res.feverTriggered, true);
   assert.equal(res.freeBombGranted, true);
-  assert.equal(res.feverMovesLeft, 6);
-  assert.equal(res.feverMult, 2);
-  // Build 3 tight economy: Fever pays a small fractional coin bonus, never a big dump
-  assert.ok(res.coinsEarned > 0 && res.coinsEarned <= 2, `Fever coin bonus must be tiny, got ${res.coinsEarned}`);
 });
 
 test('Prism Bomb 3x3 detonation + Spark Chain + Color Zap + Revive Blast', () => {
@@ -189,7 +232,7 @@ test('100-game headless pacing simulation', () => {
     }
     totalScore += score;
     totalMoves += moves;
-    const completionBonus = Math.min(6, Math.max(2, 2 + Math.floor(score / 25000)));
+    const completionBonus = completionCoinBonus(score);
     totalCoinsWithBonus += Math.floor(gameCoins + 1e-9) + completionBonus;
   }
 
@@ -200,8 +243,17 @@ test('100-game headless pacing simulation', () => {
   console.log(`  100-game sim: avgScore=${avgScore}, avgMoves=${avgMoves}, lines=${totalLines}, sparkChains=${totalChains}, fevers=${totalFevers}, avgCoinsPerGame=${avgCoins} (play=${(totalCoins / 100).toFixed(1)})`);
   assert.ok(avgScore >= 800, `Average score too low: ${avgScore}`);
   assert.ok(totalFevers >= 20, `Fever mode should trigger regularly across 100 games: ${totalFevers}`);
-  assert.ok(avgCoins >= 8 && avgCoins <= 25, `Average coins earned per game must be ~10-25, got ${avgCoins}`);
+  // v1.0.1: slower faucet (~20%) with the 6-coin completion-bonus cap removed.
+  assert.ok(avgCoins >= 6 && avgCoins <= 25, `Average coins earned per game must stay modest (~6-25), got ${avgCoins}`);
   assert.ok(totalChains >= 5, `Spark Chains should trigger across 100 games: ${totalChains}`);
+});
+
+test('v1.0.1 completion coin bonus is uncapped', () => {
+  assert.equal(completionCoinBonus(0), 2);
+  assert.equal(completionCoinBonus(24999), 2);
+  assert.equal(completionCoinBonus(100000), 6);
+  assert.equal(completionCoinBonus(150000), 8); // Build 3 capped this at 6
+  assert.equal(completionCoinBonus(1000000), 42);
 });
 
 console.log(`\nALL ${passed} ENGINE & SIMULATION TESTS PASSED!`);

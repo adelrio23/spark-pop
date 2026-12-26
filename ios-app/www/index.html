@@ -89,7 +89,7 @@
       </div>
 
       <div class="home-footer">
-        <div class="mechanic-pill">4+ SAME COLOR IN LINE = <strong>SPARK CHAIN</strong></div>
+        <div class="mechanic-pill" id="homeSparkTip">Tip: <strong>4+ same-color blocks</strong> in a cleared line trigger a <strong>Spark Chain</strong>!</div>
       </div>
     </section>
 
@@ -161,6 +161,11 @@
     <div id="coachCue" class="coach-cue first-cue hidden" role="status" aria-live="polite">
       <span class="coach-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v13M6.5 11.5 12 17l5.5-5.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <span id="coachCueText">Drag a block onto the grid</span>
+    </div>
+
+    <!-- v1.0.1: ONE-TIME first Spark Chain explanation, absolute overlay (0px layout flow) -->
+    <div id="sparkChainTip" class="spark-chain-tip hidden" role="status" aria-live="polite">
+      <strong>SPARK CHAIN!</strong> 4+ same-color blocks in a cleared line also pop touching matches.
     </div>
 
     <!-- BOOSTER DOCK (anchored cleanly at bottom safe-area) -->

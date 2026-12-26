@@ -1,6 +1,6 @@
 {
   "name": "spark-pop-ios",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Spark Pop Capacitor 9 iOS shell",
   "main": "index.js",
   "scripts": {

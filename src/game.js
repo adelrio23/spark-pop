@@ -5,6 +5,7 @@ import {
   COLORS,
   SHAPES,
   BOOSTER_COSTS,
+  completionCoinBonus,
   createEmptyBoard,
   getShapeBounds,
   canPlace,
@@ -123,6 +124,7 @@ const settingsModal = $('settingsModal');
 const gameOverModal = $('gameOverModal');
 const helpModal = $('helpModal');
 const coachCue = $('coachCue');
+const sparkChainTip = $('sparkChainTip');
 const toastEl = $('toast');
 
 // Runtime State
@@ -347,6 +349,7 @@ function updateLayout() {
   trayY = boardY + boardPx + 18;
   trayH = Math.floor(trayReserve);
   if (coachCue) positionFirstCue();
+  positionSparkChainTip();
 }
 
 // ============================================================
@@ -745,6 +748,7 @@ async function goHome() {
   gameOverModal.classList.add('hidden');
   helpModal.classList.add('hidden');
   hideFirstCue();
+  hideSparkChainTip();
   homeScreen.classList.remove('hidden');
   homeScreen.inert = false;
   homeScreen.setAttribute('aria-hidden', 'false');
@@ -785,10 +789,11 @@ function triggerGameOver() {
   pendingGameOver = false;
   armedBooster = null;
   hideFirstCue();
+  hideSparkChainTip();
   clearSavedRun(mode);
   sfxGameOver();
 
-  const completionBonus = Math.min(6, Math.max(2, 2 + Math.floor(score / 25000)));
+  const completionBonus = completionCoinBonus(score); // v1.0.1: uncapped
   runCoinsEarned += completionBonus;
   save.coins += completionBonus;
 
@@ -1209,6 +1214,7 @@ function commitPiecePlacement(slotIdx, r, c) {
       sfxSparkChain();
       addPopup(boardX + boardPx / 2, boardY + boardPx * 0.42, 'SPARK CHAIN +' + res.clears.chainCells.length + '!', '#60EFFF', 26);
     }
+    if (res.clears.chainCells.length > 0) maybeShowSparkChainTip();
 
     if (res.feverTriggered) {
       sfxFever();
@@ -1547,6 +1553,33 @@ function updateFirstCue() {
 }
 
 // Hide the one-time cue and persist the flag so it never appears again.
+// v1.0.1: one-time explanation the first time the player triggers a Spark Chain.
+const SPARK_CHAIN_TIP_KEY = 'sparkPop_seenSparkChainTip';
+let sparkChainTipTimer = null;
+function hasSeenSparkChainTip() {
+  try { return localStorage.getItem(SPARK_CHAIN_TIP_KEY) === '1'; } catch { return false; }
+}
+function hideSparkChainTip() {
+  clearTimeout(sparkChainTipTimer);
+  sparkChainTipTimer = null;
+  if (sparkChainTip) sparkChainTip.classList.add('hidden');
+}
+function positionSparkChainTip() {
+  if (!sparkChainTip || sparkChainTip.classList.contains('hidden')) return;
+  // Float over the bottom edge of the board (same anchor as the first-move cue; absolute, 0px layout flow).
+  const tipH = sparkChainTip.offsetHeight || 40;
+  const top = boardY + boardPx - tipH - Math.max(8, cellPx * 0.22);
+  sparkChainTip.style.top = Math.round(top) + 'px';
+}
+function maybeShowSparkChainTip() {
+  if (!sparkChainTip || hasSeenSparkChainTip() || view !== 'play') return;
+  try { localStorage.setItem(SPARK_CHAIN_TIP_KEY, '1'); } catch {}
+  sparkChainTip.classList.remove('hidden');
+  positionSparkChainTip();
+  clearTimeout(sparkChainTipTimer);
+  sparkChainTipTimer = setTimeout(hideSparkChainTip, 4200);
+}
+
 function dismissFirstCue() {
   if (!firstCueActive) return;
   firstCueActive = false;
